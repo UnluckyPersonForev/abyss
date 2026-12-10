@@ -15,9 +15,9 @@ import * as updater from './updater'
 import * as importer from './importer'
 import * as defaultBrowser from './defaultbrowser'
 import * as google from './google'
+import { CHROME_UA } from './identity'
 import { isPrivate, type Account, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Space } from '../shared/types'
 
-const CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`
 const ASK = new Set(['media', 'geolocation', 'notifications', 'midi', 'midiSysex', 'display-capture', 'hid', 'serial', 'usb', 'idle-detection', 'speaker-selection', 'window-management'])
 const ALWAYS = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock', 'keyboardLock', 'mediaKeySystem'])
 

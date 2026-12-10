@@ -2,6 +2,7 @@
 // their back/forward history + scroll position so they wake up where they were.
 import { WebContentsView, Session, NavigationEntry } from 'electron'
 import type { TabInfo } from '../shared/types'
+import { isSignIn, prepareLoad, releaseIdentity } from './identity'
 
 export const NEWTAB = 'abyss://newtab'
 export const isInternal = (url: string) => url.startsWith('abyss://')
@@ -70,9 +71,9 @@ export class Tab {
       this.saved = null
       wc.navigationHistory.restore({ entries, index }).then(() => {
         if (scroll[0] || scroll[1]) wc.executeJavaScript(`window.scrollTo(${scroll[0]}, ${scroll[1]})`).catch(() => {})
-      }).catch(() => wc.loadURL(this.url))
+      }).catch(() => this.load(this.url))
     } else if (!isInternal(this.url)) {
-      wc.loadURL(this.url)
+      this.load(this.url)
     }
     return view
   }
@@ -83,9 +84,23 @@ export class Tab {
       this.title = 'New Tab'
       this.destroyView()
     } else {
-      this.ensureView().webContents.loadURL(url)
+      this.ensureView()
+      this.load(url)
     }
     this.hooks.changed(this)
+  }
+
+  /** Load a URL with the right browser identity already in place (see identity.ts). */
+  load(url: string): void {
+    const wc = this.wc
+    if (!wc) return
+    ;(async () => {
+      // A brand-new page applies identity changes too late for its first request, so give the
+      // Google sign-in page a blank page to switch on first.
+      if (isSignIn(url) && !wc.getURL()) await wc.loadURL('about:blank').catch(() => {})
+      await prepareLoad(wc, url)
+      if (!wc.isDestroyed()) wc.loadURL(url)
+    })()
   }
 
   /** Free the renderer. Returns MB freed (approx, 0 if nothing). */
@@ -111,8 +126,10 @@ export class Tab {
     const v = this.view
     this.view = null
     if (v) {
-      v.webContents.removeAllListeners()
-      v.webContents.close({ waitForBeforeUnload: false })
+      const wc = v.webContents
+      releaseIdentity(wc) // detach the identity debugger first; closing with it attached crashed Electron
+      wc.removeAllListeners()
+      wc.close({ waitForBeforeUnload: false })
     }
   }
 

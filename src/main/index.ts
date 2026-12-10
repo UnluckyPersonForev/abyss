@@ -7,6 +7,7 @@ import { initAdblock } from './adblock'
 import { initVpn } from './vpn'
 import { initControl, applyNet } from './control'
 import { initUpdater } from './updater'
+import { applyChromeIdentity } from './identity'
 
 app.setName('Abyss')
 if (process.env.ABYSS_PROFILE) app.setPath('userData', process.env.ABYSS_PROFILE)
@@ -36,6 +37,11 @@ else {
     if (url) browser.newTab(url)
     if (browser.win.isMinimized()) browser.win.restore()
     browser.win.focus()
+  })
+
+  // Every page (tabs, sign-in popups) presents one consistent Chrome identity — Google sign-in needs it.
+  app.on('web-contents-created', (_e, wc) => {
+    if (wc.getType() !== 'remote') applyChromeIdentity(wc)
   })
 
   app.whenReady().then(() => {
