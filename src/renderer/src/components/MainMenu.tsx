@@ -1,0 +1,79 @@
+// The ⋮ menu: every feature by name, with its shortcut, so nothing has to be discovered by accident.
+import { useEffect } from 'react'
+import { call, isInternal, type Settings, type TabInfo } from '../api'
+import { THEMES } from '../themes'
+import { sfx } from '../sounds'
+import type { PanelId } from '../App'
+import { Icon } from './Icon'
+
+interface Props {
+  tab: TabInfo | null
+  settings: Settings
+  onClose: () => void
+  openPanel: (p: PanelId) => void
+  openPalette: () => void
+}
+
+export default function MainMenu({ tab, settings, onClose, openPanel, openPalette }: Props) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', esc)
+    return () => window.removeEventListener('keydown', esc)
+  }, [])
+
+  const run = (fn: () => void) => () => { sfx.click(); onClose(); fn() }
+  const Item = ({ icon, label, hint, onClick, disabled }: { icon: string; label: string; hint?: string; onClick: () => void; disabled?: boolean }) => (
+    <button className="mm-item" disabled={disabled} onClick={run(onClick)}>
+      <Icon name={icon} />
+      <span>{label}</span>
+      {hint && <kbd>{hint}</kbd>}
+    </button>
+  )
+  const zoom = Math.round((tab?.zoom ?? 1) * 100)
+  const web = !!tab && !isInternal(tab.url)
+
+  return (
+    <>
+      <div className="mm-backdrop" onMouseDown={onClose} />
+      <div className="main-menu">
+        <Item icon="plus" label="New tab" hint="Ctrl+T" onClick={() => call('newTab')} />
+        <Item icon="folder" label="New Space (separate logins)" onClick={() => call('spacesMenu')} />
+        <Item icon="history" label="Reopen closed tab" hint="Ctrl+Shift+T" onClick={() => call('reopenClosed')} />
+        <div className="mm-sep" />
+        <Item icon="history" label="History" hint="Ctrl+H" onClick={() => openPanel('history')} />
+        <Item icon="download" label="Downloads" hint="Ctrl+J" onClick={() => openPanel('downloads')} />
+        <Item icon="star" label="Bookmark this page" hint="Ctrl+D" disabled={!web} onClick={() => call('toggleBookmark')} />
+        <div className="mm-sep" />
+        <Item icon="spark" label="Ask AI about this tab" hint="Ctrl+Shift+A" onClick={() => call('aiCapture')} />
+        <Item icon="shield" label="Shields (ad blocker)" onClick={() => openPanel('shields')} />
+        <Item icon="vpn" label="VPN" onClick={() => openPanel('vpn')} />
+        <Item icon="gauge" label="Performance" hint="Ctrl+Shift+G" onClick={() => openPanel('control')} />
+        <Item icon="popout" label="Pop out video" disabled={!web} onClick={() => call('popOut')} />
+        <div className="mm-sep" />
+        <div className="mm-row">
+          <Icon name="search" />
+          <span>Zoom</span>
+          <div className="mm-zoom">
+            <button onClick={() => call('zoom', -1)} disabled={!web} title="Zoom out (Ctrl+-)">−</button>
+            <b className="mono">{zoom}%</b>
+            <button onClick={() => call('zoom', 1)} disabled={!web} title="Zoom in (Ctrl+=)">+</button>
+          </div>
+        </div>
+        <Item icon="search" label="Find in page" hint="Ctrl+F" disabled={!web} onClick={() => window.dispatchEvent(new CustomEvent('abyss-find'))} />
+        <div className="mm-row">
+          <Icon name="palette" />
+          <span>Theme</span>
+          <div className="mm-themes">
+            {THEMES.map((t) => (
+              <button key={t.id} title={t.name + ' — ' + t.tagline} className={settings.theme === t.id ? 'on' : ''} style={{ background: t.vars['--grad'] }}
+                onClick={() => { sfx.click(); call('setSettings', { theme: t.id }) }} />
+            ))}
+          </div>
+        </div>
+        <div className="mm-sep" />
+        <Item icon="zap" label="Command bar" hint="Ctrl+K" onClick={openPalette} />
+        <Item icon="gear" label="Settings & updates" onClick={() => openPanel('settings')} />
+      </div>
+    </>
+  )
+}

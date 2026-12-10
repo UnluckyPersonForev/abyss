@@ -1,0 +1,177 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { call, on, isInternal, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Stats, type TabInfo, type VpnState } from './api'
+import { applyTheme, themeById } from './themes'
+import { setSounds, sfx } from './sounds'
+import Sidebar from './components/Sidebar'
+import Toolbar from './components/Toolbar'
+import TabStrip from './components/TabStrip'
+import NewTab from './components/NewTab'
+import Palette from './components/Palette'
+import FindBar from './components/FindBar'
+import PermissionBar from './components/PermissionBar'
+import ControlPanel from './panels/ControlPanel'
+import ShieldsPanel from './panels/ShieldsPanel'
+import VpnPanel from './panels/VpnPanel'
+import DownloadsPanel from './panels/DownloadsPanel'
+import HistoryPanel from './panels/HistoryPanel'
+import SettingsPanel from './panels/SettingsPanel'
+import AiPanel, { type AiAttach, type AiMsg } from './panels/AiPanel'
+import type { UpdateState } from './panels/SettingsPanel'
+
+export type PanelId = 'control' | 'shields' | 'vpn' | 'downloads' | 'history' | 'settings' | 'ai' | null
+
+export default function App() {
+  const [state, setState] = useState<BrowserState>({ tabs: [], activeId: null, spaces: [], activeSpace: 'main', fullscreen: false })
+  const [settings, setSettings] = useState<Settings | null>(null)
+  const [stats, setStats] = useState<Stats | null>(null)
+  const [vpn, setVpn] = useState<VpnState>({ provider: 'none', linked: false, status: 'off' })
+  const [downloads, setDownloads] = useState<DownloadInfo[]>([])
+  const [perms, setPerms] = useState<PermissionAsk[]>([])
+  const [panel, setPanel] = useState<PanelId>(null)
+  const [palette, setPalette] = useState(false)
+  const [find, setFind] = useState(false)
+  const [shot, setShot] = useState<string | null>(null)
+  const [overlayReq, setOverlayReq] = useState(0) // number of UI layers that need the page hidden
+  const [renameSpace, setRenameSpace] = useState<string | null>(null)
+  const [aiMsgs, setAiMsgs] = useState<AiMsg[]>([])
+  const [update, setUpdate] = useState<UpdateState | null>(null)
+  const [aiAttach, setAiAttach] = useState<AiAttach | null>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const addressRef = useRef<HTMLInputElement>(null)
+
+  // ---- subscriptions ----
+  useEffect(() => {
+    const offs = [
+      on('state', (s: BrowserState) => setState(s)),
+      on('tab', (t: TabInfo) => setState((s) => ({ ...s, tabs: s.tabs.map((x) => (x.id === t.id ? t : x)) }))),
+      on('settings', (s: Settings) => setSettings(s)),
+      on('stats', setStats),
+      on('vpn', setVpn),
+      on('update', setUpdate),
+      on('downloads', setDownloads),
+      on('permission', (p: PermissionAsk) => setPerms((l) => [...l, p])),
+      on('ai-attach', (a: AiAttach) => { sfx.sonar(); setAiAttach(a); setPanel('ai') }),
+      on('command', (cmd: string) => {
+        if (cmd === 'focus-address') { addressRef.current?.focus(); addressRef.current?.select() }
+        else if (cmd === 'palette') setPalette((p) => !p)
+        else if (cmd === 'find') setFind(true)
+        else if (cmd === 'downloads') setPanel((p) => (p === 'downloads' ? null : 'downloads'))
+        else if (cmd === 'history') setPanel((p) => (p === 'history' ? null : 'history'))
+        else if (cmd === 'control') setPanel((p) => (p === 'control' ? null : 'control'))
+        else if (cmd === 'toggle-sidebar') call('setSettings', { sidebarCollapsed: !settingsRef.current?.sidebarCollapsed })
+        else if (cmd === 'downloads-started') sfx.on()
+        else if (cmd.startsWith('rename-space:')) setRenameSpace(cmd.slice(13))
+      })
+    ]
+    call('init')
+    const f = () => setFind(true)
+    window.addEventListener('abyss-find', f)
+    offs.push(() => window.removeEventListener('abyss-find', f))
+    return () => offs.forEach((o) => o())
+  }, [])
+
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
+  useEffect(() => {
+    if (!settings) return
+    applyTheme(themeById(settings.theme))
+    setSounds(settings.sounds)
+  }, [settings?.theme, settings?.sounds])
+
+  // ---- the page view follows the content box ----
+  useLayoutEffect(() => {
+    const el = contentRef.current
+    if (!el) return
+    const push = () => {
+      const r = el.getBoundingClientRect()
+      call('setContentBounds', { x: r.left, y: r.top, width: r.width, height: r.height })
+    }
+    const ro = new ResizeObserver(push)
+    ro.observe(el)
+    window.addEventListener('resize', push)
+    push()
+    return () => { ro.disconnect(); window.removeEventListener('resize', push) }
+  }, [!!settings])
+
+  // ---- overlays hide the page and show a screenshot instead ----
+  const needOverlay = palette || overlayReq > 0
+  useEffect(() => {
+    let live = true
+    call<string | null>('setOverlay', needOverlay).then((s) => { if (live && needOverlay) setShot(s) })
+    if (!needOverlay) setShot(null)
+    return () => { live = false }
+  }, [needOverlay])
+  const holdOverlay = useCallback((on: boolean) => setOverlayReq((n) => Math.max(0, n + (on ? 1 : -1))), [])
+
+  const active = state.tabs.find((t) => t.id === state.activeId) ?? null
+  const togglePanel = (p: PanelId) => { sfx.click(); setPanel((cur) => (cur === p ? null : p)) }
+
+  if (!settings) return <div className="boot" />
+
+  return (
+    <div className={'app ' + settings.tabLayout + (settings.sidebarCollapsed ? ' collapsed' : '') + (state.fullscreen ? ' fs' : '')}>
+      {settings.tabLayout === 'top' && <TabStrip state={state} renameSpace={renameSpace} onRenamed={() => setRenameSpace(null)} />}
+      {settings.tabLayout === 'side' && <Sidebar
+        state={state}
+        collapsed={settings.sidebarCollapsed}
+        stats={stats}
+        vpn={vpn}
+        renameSpace={renameSpace}
+        onRenamed={() => setRenameSpace(null)}
+        openPanel={togglePanel}
+      />}
+      <main className="main">
+        <Toolbar
+          tab={active}
+          addressRef={addressRef}
+          settings={settings}
+          vpn={vpn}
+          stats={stats}
+          panel={panel}
+          downloads={downloads}
+          togglePanel={togglePanel}
+          holdOverlay={holdOverlay}
+          openPalette={() => setPalette(true)}
+          update={update}
+        />
+        {find && <FindBar onClose={() => { setFind(false); call('stopFind') }} />}
+        {perms.length > 0 && (
+          <PermissionBar ask={perms[0]} onDone={(ok) => { call('resolvePermission', perms[0].id, ok); setPerms((l) => l.slice(1)) }} />
+        )}
+        <div className="workspace">
+          <div className="content" ref={contentRef}>
+            {active && isInternal(active.url) && <NewTab settings={settings} stats={stats} />}
+            {active?.sleeping && (
+              <div className="sleeping">
+                <div className="zz">z<span>z</span><span>z</span></div>
+                <p>This tab is asleep to save memory.</p>
+                <button className="btn primary" onClick={() => call('reload')}>Wake up</button>
+              </div>
+            )}
+            {shot && <img className="shot" src={shot} alt="" />}
+          </div>
+          {panel && (
+            <aside className="panel">
+              {panel === 'control' && settings && <ControlPanel stats={stats} settings={settings} />}
+              {panel === 'shields' && <ShieldsPanel tab={active} settings={settings} />}
+              {panel === 'vpn' && <VpnPanel vpn={vpn} state={state} />}
+              {panel === 'downloads' && <DownloadsPanel downloads={downloads} />}
+              {panel === 'history' && <HistoryPanel />}
+              {panel === 'settings' && <SettingsPanel settings={settings} update={update} />}
+              {panel === 'ai' && <AiPanel msgs={aiMsgs} setMsgs={setAiMsgs} attach={aiAttach} setAttach={setAiAttach} />}
+              <button className="panel-close" title="Close panel" onClick={() => setPanel(null)}>✕</button>
+            </aside>
+          )}
+        </div>
+      </main>
+      {palette && (
+        <Palette
+          state={state}
+          onClose={() => setPalette(false)}
+          openPanel={(p) => { setPalette(false); setPanel(p) }}
+          settings={settings}
+        />
+      )}
+    </div>
+  )
+}

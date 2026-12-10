@@ -1,0 +1,800 @@
+// The browser window: UI view (React) underneath, the active tab's view on top of the content area.
+import {
+  app, BaseWindow, WebContentsView, WebContents, Menu, clipboard, session, Session, shell,
+  ipcMain, Input, nativeTheme, dialog
+} from 'electron'
+import { join, parse } from 'path'
+import { existsSync } from 'fs'
+import { Tab, NEWTAB, isInternal } from './tabs'
+import * as store from './store'
+import * as adblock from './adblock'
+import * as vpn from './vpn'
+import * as control from './control'
+import * as ai from './ai'
+import * as updater from './updater'
+import type { BrowserState, DownloadInfo, PermissionAsk, Settings, Space } from '../shared/types'
+
+const CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`
+const ASK = new Set(['media', 'geolocation', 'notifications', 'midi', 'midiSysex', 'display-capture', 'hid', 'serial', 'usb', 'idle-detection', 'speaker-selection', 'window-management'])
+const ALWAYS = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock', 'keyboardLock', 'mediaKeySystem'])
+
+const SEARCH: Record<Settings['searchEngine'], string> = {
+  duckduckgo: 'https://duckduckgo.com/?q=',
+  google: 'https://www.google.com/search?q=',
+  brave: 'https://search.brave.com/search?q=',
+  bing: 'https://www.bing.com/search?q='
+}
+
+interface SavedSession {
+  spaces: Space[]
+  activeSpace: string
+  tabs: { spaceId: string; url: string; title: string; pinned: boolean; favicon?: string; active?: boolean }[]
+}
+
+export class Browser {
+  win: BaseWindow
+  ui: WebContentsView
+  tabs: Tab[] = []
+  spaces: Space[] = []
+  activeSpace = 'main'
+  activeBySpace = new Map<string, number>()
+  settings: Settings
+  closed: { spaceId: string; url: string; title: string }[] = []
+  content = { x: 240, y: 84, width: 800, height: 600 }
+  overlay = false
+  fullscreen = false
+  sessionsBySpace = new Map<string, Session>()
+  downloads = new Map<string, DownloadInfo>()
+  pendingPerms = new Map<number, (ok: boolean) => void>()
+  permMemory: Record<string, boolean>
+  permSeq = 1
+  saveTimer: NodeJS.Timeout | null = null
+
+  constructor() {
+    this.settings = store.loadSettings()
+    this.permMemory = store.readJson('permissions.json', {})
+    this.win = new BaseWindow({
+      width: 1440,
+      height: 900,
+      minWidth: 640,
+      minHeight: 420,
+      show: false,
+      title: 'Abyss',
+      backgroundColor: '#060914',
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { color: '#00000000', symbolColor: '#9fb3d9', height: 40 },
+      icon: join(app.getAppPath(), 'resources', 'icon.png')
+    })
+    this.ui = new WebContentsView({
+      webPreferences: {
+        preload: join(__dirname, '../preload/ui.js'),
+        sandbox: true,
+        contextIsolation: true
+      }
+    })
+    this.ui.setBackgroundColor('#060914')
+    this.win.contentView.addChildView(this.ui)
+    this.layoutUi()
+    this.win.on('resize', () => this.layoutUi())
+    this.win.on('close', () => this.saveNow())
+    this.ui.webContents.on('before-input-event', (e, input) => { if (this.shortcut(input, null)) e.preventDefault() })
+    if (process.env.ELECTRON_RENDERER_URL) this.ui.webContents.loadURL(process.env.ELECTRON_RENDERER_URL)
+    else this.ui.webContents.loadFile(join(__dirname, '../renderer/index.html'))
+    this.ui.webContents.once('did-finish-load', () => {
+      this.win.show()
+      this.pushAll()
+    })
+    this.restore()
+    this.registerIpc()
+  }
+
+  // ---------- sessions (one per Space) ----------
+  sessionFor(spaceId: string): Session {
+    let s = this.sessionsBySpace.get(spaceId)
+    if (s) return s
+    s = session.fromPartition('persist:space-' + spaceId)
+    s.setUserAgent(CHROME_UA)
+    adblock.attachSession(s)
+    control.applyNet(s)
+    const sp = this.spaces.find((x) => x.id === spaceId)
+    vpn.routeSession(s, !!sp?.vpn)
+    s.setPermissionRequestHandler((wc, permission, cb, details) => this.askPermission(wc, permission, cb, details.requestingUrl))
+    s.setPermissionCheckHandler((_wc, permission, origin) => {
+      if (ALWAYS.has(permission)) return true
+      return this.permMemory[origin + '|' + permission] === true
+    })
+    s.on('will-download', (_e, item) => this.onDownload(item))
+    s.webRequest.onCompleted((d) => {
+      const len = d.responseHeaders?.['content-length']?.[0] ?? d.responseHeaders?.['Content-Length']?.[0]
+      if (len) control.countBytes(+len || 0)
+    })
+    this.sessionsBySpace.set(spaceId, s)
+    return s
+  }
+
+  // ---------- tabs ----------
+  get active(): Tab | null {
+    const id = this.activeBySpace.get(this.activeSpace)
+    return this.tabs.find((t) => t.id === id && t.spaceId === this.activeSpace) ?? null
+  }
+
+  hooks = {
+    wire: (t: Tab) => this.wire(t),
+    changed: (t: Tab) => this.pushTab(t)
+  }
+
+  newTab(url = NEWTAB, opts: { background?: boolean; spaceId?: string; after?: Tab; title?: string } = {}): Tab {
+    const spaceId = opts.spaceId ?? this.activeSpace
+    const tab = new Tab(spaceId, url, this.sessionFor(spaceId), this.hooks, opts.title)
+    const idx = opts.after ? this.tabs.indexOf(opts.after) + 1 : this.tabs.length
+    this.tabs.splice(idx > 0 ? idx : this.tabs.length, 0, tab)
+    if (!isInternal(url) && !opts.background) tab.ensureView()
+    if (!opts.background) this.activate(tab.id)
+    else this.pushState()
+    this.save()
+    return tab
+  }
+
+  activate(id: number): void {
+    const tab = this.tabs.find((t) => t.id === id)
+    if (!tab) return
+    const prev = this.active
+    if (prev && prev !== tab) prev.lastActive = Date.now()
+    if (tab.spaceId !== this.activeSpace) this.activeSpace = tab.spaceId
+    this.activeBySpace.set(tab.spaceId, tab.id)
+    tab.lastActive = Date.now()
+    if (!isInternal(tab.url)) tab.ensureView()
+    this.showActive()
+    this.pushState()
+    this.save()
+  }
+
+  showActive(): void {
+    const cv = this.win.contentView
+    const act = this.active
+    for (const t of this.tabs) if (t.view && t !== act && cv.children.includes(t.view)) cv.removeChildView(t.view)
+    if (act?.view && !this.overlay) {
+      if (!cv.children.includes(act.view)) cv.addChildView(act.view)
+      this.layoutTab()
+      if (!this.ui.webContents.isFocused()) act.view.webContents.focus()
+    } else if (act?.view && cv.children.includes(act.view)) cv.removeChildView(act.view)
+  }
+
+  close(id: number): void {
+    const i = this.tabs.findIndex((t) => t.id === id)
+    if (i < 0) return
+    const tab = this.tabs[i]
+    if (!isInternal(tab.url)) this.closed.push({ spaceId: tab.spaceId, url: tab.url, title: tab.title })
+    if (this.closed.length > 25) this.closed.shift()
+    const wasActive = this.active === tab
+    if (tab.view) this.win.contentView.removeChildView(tab.view)
+    tab.destroyView()
+    this.tabs.splice(i, 1)
+    if (wasActive) {
+      const same = this.tabs.filter((t) => t.spaceId === tab.spaceId)
+      const next = same.sort((a, b) => b.lastActive - a.lastActive)[0]
+      if (next) this.activate(next.id)
+      else this.newTab(NEWTAB, { spaceId: tab.spaceId })
+    } else this.pushState()
+    this.save()
+  }
+
+  reopenClosed(): void {
+    const c = this.closed.pop()
+    if (c) this.newTab(c.url, { spaceId: this.spaces.some((s) => s.id === c.spaceId) ? c.spaceId : this.activeSpace, title: c.title })
+  }
+
+  cycle(dir: 1 | -1): void {
+    const list = this.tabs.filter((t) => t.spaceId === this.activeSpace)
+    const i = list.indexOf(this.active!)
+    const next = list[(i + dir + list.length) % list.length]
+    if (next) this.activate(next.id)
+  }
+
+  wire(tab: Tab): void {
+    const wc = tab.view!.webContents
+    wc.setWindowOpenHandler(({ url, disposition, features }) => {
+      if (disposition === 'new-window' && /width|height|popup/.test(features)) {
+        return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, backgroundColor: '#ffffff' } }
+      }
+      this.newTab(url, { background: disposition === 'background-tab', after: tab, spaceId: tab.spaceId })
+      return { action: 'deny' }
+    })
+    wc.on('did-start-loading', () => { tab.loading = true; this.pushTab(tab) })
+    wc.on('did-stop-loading', () => { tab.loading = false; this.pushTab(tab) })
+    wc.on('did-start-navigation', (d) => {
+      if (d.isMainFrame && !d.isSameDocument) { adblock.resetCount(wc.id); tab.blocked = 0; tab.favicon = undefined }
+    })
+    wc.on('did-navigate', (_e, url) => {
+      tab.url = url
+      store.addVisit(url, wc.getTitle())
+      this.pushTab(tab)
+      this.save()
+    })
+    wc.on('did-navigate-in-page', (_e, url, isMain) => { if (isMain) { tab.url = url; this.pushTab(tab) } })
+    wc.on('page-title-updated', (_e, title) => {
+      tab.title = title
+      store.setTitle(tab.url, title)
+      this.pushTab(tab)
+    })
+    wc.on('page-favicon-updated', (_e, icons) => { tab.favicon = icons[0]; this.pushTab(tab); this.save() })
+    wc.on('audio-state-changed', (e) => { tab.audible = e.audible; this.pushTab(tab) })
+    wc.on('enter-html-full-screen', () => this.setFullscreen(true))
+    wc.on('leave-html-full-screen', () => this.setFullscreen(false))
+    wc.on('found-in-page', (_e, r) => this.send('find-result', { active: r.activeMatchOrdinal, total: r.matches }))
+    wc.on('zoom-changed', (_e, dir) => this.zoom(tab, dir === 'in' ? 1 : -1))
+    wc.on('before-input-event', (e, input) => { if (this.shortcut(input, tab)) e.preventDefault() })
+    wc.on('context-menu', (_e, p) => this.contextMenu(tab, p))
+    wc.on('render-process-gone', (_e, d) => {
+      if (d.reason === 'clean-exit') return
+      tab.destroyView()
+      tab.title = '💥 ' + tab.title
+      this.pushTab(tab)
+      if (this.active === tab) this.showActive()
+    })
+    wc.on('did-fail-load', (_e, code, desc, url, isMain) => {
+      if (!isMain || code === -3) return // -3 = aborted (user navigated away)
+      wc.executeJavaScript(`document.documentElement.innerHTML = ${JSON.stringify(errorPage(desc, url))}`).catch(() => {})
+    })
+  }
+
+  sleepTab = async (t: Tab, mem: number) => {
+    if (t === this.active) return
+    if (t.view && this.win.contentView.children.includes(t.view)) this.win.contentView.removeChildView(t.view)
+    await t.sleep(mem)
+    this.pushState()
+  }
+
+  // ---------- layout ----------
+  layoutUi(): void {
+    const b = this.win.getContentBounds()
+    this.ui.setBounds({ x: 0, y: 0, width: b.width, height: b.height })
+    this.layoutTab()
+  }
+
+  layoutTab(): void {
+    const v = this.active?.view
+    if (!v) return
+    if (this.fullscreen) {
+      const b = this.win.getContentBounds()
+      v.setBounds({ x: 0, y: 0, width: b.width, height: b.height })
+    } else v.setBounds(this.content)
+  }
+
+  setFullscreen(on: boolean): void {
+    this.fullscreen = on
+    this.win.setFullScreen(on)
+    setTimeout(() => this.layoutTab(), 50)
+    this.pushState()
+  }
+
+  // While a UI overlay (palette, panels) is open the page view is hidden and replaced by a
+  // screenshot, so the overlay can draw over the "page".
+  async setOverlay(on: boolean): Promise<string | null> {
+    let shot: string | null = null
+    const v = this.active?.view
+    if (on && v && !this.overlay) {
+      try {
+        shot = (await v.webContents.capturePage()).toDataURL()
+      } catch { /* blank */ }
+    }
+    this.overlay = on
+    this.showActive()
+    if (!on) this.active?.view?.webContents.focus()
+    return shot
+  }
+
+  // ---------- navigation helpers ----------
+  resolveInput(text: string): string {
+    const t = text.trim()
+    if (!t) return NEWTAB
+    if (/^(https?|file|abyss|about|chrome|view-source):/i.test(t)) return t
+    if (/^localhost(:\d+)?(\/|$)/i.test(t) || /^\d{1,3}(\.\d{1,3}){3}(:\d+)?(\/|$)/.test(t)) return 'http://' + t
+    if (!/\s/.test(t) && /^[^\s/]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(t)) return 'https://' + t
+    return SEARCH[this.settings.searchEngine] + encodeURIComponent(t)
+  }
+
+  zoom(tab: Tab, dir: number): void {
+    const steps = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]
+    const i = steps.findIndex((s) => s >= tab.zoom - 0.001)
+    tab.zoom = dir === 0 ? 1 : steps[Math.max(0, Math.min(steps.length - 1, i + dir))]
+    tab.wc?.setZoomFactor(tab.zoom)
+    this.pushTab(tab)
+  }
+
+  // ---------- keyboard ----------
+  shortcut(input: Input, tab: Tab | null): boolean {
+    if (input.type !== 'keyDown') return false
+    const c = input.control || input.meta
+    const k = input.key.toLowerCase()
+    const t = this.active
+    const ui = (cmd: string) => { this.ui.webContents.focus(); this.send('command', cmd) }
+    if (c && !input.shift && k === 't') { this.newTab(); ui('focus-address'); return true }
+    if (c && input.shift && k === 't') { this.reopenClosed(); return true }
+    if (c && k === 'w') { if (t) this.close(t.id); return true }
+    if (c && k === 'tab') { this.cycle(input.shift ? -1 : 1); return true }
+    if (c && /^[1-9]$/.test(k)) {
+      const list = this.tabs.filter((x) => x.spaceId === this.activeSpace)
+      const pick = k === '9' ? list[list.length - 1] : list[+k - 1]
+      if (pick) this.activate(pick.id)
+      return true
+    }
+    if ((c && k === 'l') || (input.alt && k === 'd') || k === 'f6') { ui('focus-address'); return true }
+    if (c && k === 'k') { ui('palette'); return true }
+    if (c && input.shift && k === 'a') { this.aiCapture(); return true }
+    if (c && k === 'f') { ui('find'); return true }
+    if (c && k === 'd') { this.api.toggleBookmark(); return true }
+    if (c && k === 'j') { ui('downloads'); return true }
+    if (c && k === 'h') { ui('history'); return true }
+    if (c && input.shift && k === 'b') { ui('toggle-sidebar'); return true }
+    if (c && input.shift && k === 'g') { ui('control'); return true }
+    if ((c && k === 'r') || k === 'f5') { if (input.shift || (c && k === 'f5')) t?.wc?.reloadIgnoringCache(); else t?.wc?.reload(); return true }
+    if (input.alt && k === 'arrowleft') { t?.wc?.navigationHistory.goBack(); return true }
+    if (input.alt && k === 'arrowright') { t?.wc?.navigationHistory.goForward(); return true }
+    if (c && (k === '=' || k === '+')) { if (t) this.zoom(t, 1); return true }
+    if (c && k === '-') { if (t) this.zoom(t, -1); return true }
+    if (c && k === '0') { if (t) this.zoom(t, 0); return true }
+    if (k === 'f11') { this.win.setFullScreen(!this.win.isFullScreen()); return true }
+    if (k === 'f12' || (c && input.shift && k === 'i')) { t?.wc?.toggleDevTools(); return true }
+    if (c && k === 'p') { t?.wc?.print(); return true }
+    return false
+  }
+
+  // ---------- context menu ----------
+  contextMenu(tab: Tab, p: Electron.ContextMenuParams): void {
+    const wc = tab.wc!
+    const items: Electron.MenuItemConstructorOptions[] = []
+    if (p.linkURL) {
+      items.push(
+        { label: 'Open link in new tab', click: () => this.newTab(p.linkURL, { background: true, after: tab }) },
+        ...this.spaces.filter((s) => s.id !== tab.spaceId).map((s) => ({ label: `Open link in Space “${s.name}”`, click: () => this.newTab(p.linkURL, { background: true, spaceId: s.id }) })),
+        { label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) },
+        { type: 'separator' }
+      )
+    }
+    if (p.mediaType === 'image' && p.srcURL) {
+      items.push(
+        { label: 'Open image in new tab', click: () => this.newTab(p.srcURL, { background: true, after: tab }) },
+        { label: 'Save image as…', click: () => wc.downloadURL(p.srcURL) },
+        { label: 'Copy image', click: () => wc.copyImageAt(p.x, p.y) },
+        { label: 'Copy image address', click: () => clipboard.writeText(p.srcURL) },
+        { label: 'Ask AI about this image', click: () => this.aiImage(tab, p.srcURL) },
+        { type: 'separator' }
+      )
+    }
+    if (p.mediaType === 'video') {
+      items.push({ label: 'Pop out video', click: () => this.popOutVideo(tab) }, { type: 'separator' })
+    }
+    if (p.selectionText) {
+      const sel = p.selectionText.trim()
+      items.push(
+        { label: 'Copy', role: 'copy' },
+        { label: 'Ask AI about this text', click: () => this.send('ai-attach', { text: sel }) },
+        { label: `Search for “${sel.length > 28 ? sel.slice(0, 28) + '…' : sel}”`, click: () => this.newTab(this.resolveInput(sel), { after: tab }) },
+        { type: 'separator' }
+      )
+    }
+    if (p.isEditable) {
+      for (const s of p.dictionarySuggestions.slice(0, 4)) items.push({ label: s, click: () => wc.replaceMisspelling(s) })
+      if (p.dictionarySuggestions.length) items.push({ type: 'separator' })
+      items.push({ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }, { type: 'separator' })
+    }
+    if (!p.linkURL && !p.selectionText && !p.isEditable && p.mediaType === 'none') {
+      items.push(
+        { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
+        { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
+        { label: 'Reload', click: () => wc.reload() },
+        { type: 'separator' },
+        { label: 'Save page as…', click: () => this.savePage(tab) },
+        { label: 'Print…', click: () => wc.print() },
+        { label: 'View page source', click: () => this.newTab('view-source:' + tab.url, { after: tab }) },
+        { label: 'Ask AI about this page   Ctrl+Shift+A', click: () => this.aiCapture() },
+        { type: 'separator' }
+      )
+    }
+    items.push({ label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) })
+    Menu.buildFromTemplate(items).popup()
+  }
+
+  // Screenshot of the visible part of the active tab, downscaled for the AI (long side ≤ 1568 px).
+  async aiCapture(): Promise<void> {
+    const t = this.active
+    const wc = t?.wc
+    if (!t || !wc || isInternal(t.url)) {
+      this.send('ai-attach', { error: 'Open a web page first, then press Ctrl+Shift+A.' })
+      return
+    }
+    let img = await wc.capturePage()
+    const { width, height } = img.getSize()
+    const long = Math.max(width, height)
+    if (long > 1568) img = img.resize(width >= height ? { width: 1568, quality: 'good' } : { height: 1568, quality: 'good' })
+    const image = 'data:image/jpeg;base64,' + img.toJPEG(85).toString('base64')
+    this.send('ai-attach', { image, page: { title: t.title, url: t.url } })
+  }
+
+  async aiImage(tab: Tab, src: string): Promise<void> {
+    try {
+      const r = await this.sessionFor(tab.spaceId).fetch(src)
+      const type = (r.headers.get('content-type') || 'image/jpeg').split(';')[0]
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(type)) throw new Error('unsupported')
+      const buf = Buffer.from(await r.arrayBuffer())
+      if (buf.length > 4.5e6) throw new Error('too big')
+      this.send('ai-attach', { image: `data:${type};base64,` + buf.toString('base64'), page: { title: tab.title, url: tab.url } })
+    } catch {
+      this.aiCapture() // fall back to a screenshot of the tab
+    }
+  }
+
+  async savePage(tab: Tab): Promise<void> {
+    const r = await dialog.showSaveDialog({ defaultPath: (tab.title || 'page').replace(/[\\/:*?"<>|]/g, '_') + '.html' })
+    if (!r.canceled && r.filePath) tab.wc?.savePage(r.filePath, 'HTMLComplete')
+  }
+
+  popOutVideo(tab: Tab): void {
+    tab.wc?.executeJavaScript(`(() => {
+      const v = [...document.querySelectorAll('video')].sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0];
+      if (!v) return false;
+      v.disablePictureInPicture = false;
+      return v.requestPictureInPicture().then(() => true);
+    })()`, true).catch(() => {})
+  }
+
+  // ---------- downloads ----------
+  onDownload(item: Electron.DownloadItem): void {
+    const id = String(Date.now() + Math.random())
+    const dir = app.getPath('downloads')
+    const { name, ext } = parse(item.getFilename())
+    let path = join(dir, name + ext)
+    for (let i = 1; existsSync(path); i++) path = join(dir, `${name} (${i})${ext}`)
+    item.setSavePath(path)
+    const push = () => {
+      const d: DownloadInfo = {
+        id, file: parse(path).base, path,
+        received: item.getReceivedBytes(), total: item.getTotalBytes(),
+        state: item.getState()
+      }
+      this.downloads.set(id, d)
+      this.send('downloads', [...this.downloads.values()].reverse())
+    }
+    item.on('updated', push)
+    item.on('done', push)
+    push()
+    this.send('command', 'downloads-started')
+  }
+
+  // ---------- permissions ----------
+  askPermission(wc: WebContents, permission: string, cb: (ok: boolean) => void, url: string): void {
+    if (ALWAYS.has(permission)) return cb(true)
+    if (!ASK.has(permission)) return cb(false)
+    let origin = ''
+    try { origin = new URL(url).origin } catch { return cb(false) }
+    const key = origin + '|' + permission
+    if (key in this.permMemory) return cb(this.permMemory[key])
+    const tab = this.tabs.find((t) => t.wc === wc) ?? null
+    const ask: PermissionAsk = { id: this.permSeq++, tabId: tab?.id ?? null, origin, permission }
+    this.pendingPerms.set(ask.id, (ok) => {
+      this.permMemory[key] = ok
+      store.writeJson('permissions.json', this.permMemory)
+      cb(ok)
+    })
+    this.send('permission', ask)
+  }
+
+  // ---------- persistence ----------
+  restore(): void {
+    const s = store.readJson<SavedSession | null>('session.json', null)
+    this.spaces = s?.spaces?.length ? s.spaces : [{ id: 'main', name: 'Main', color: '#22d3ee', vpn: false }]
+    this.activeSpace = this.spaces.some((x) => x.id === s?.activeSpace) ? s!.activeSpace : this.spaces[0].id
+    let active: Tab | null = null
+    for (const t of s?.tabs ?? []) {
+      if (!this.spaces.some((x) => x.id === t.spaceId)) continue
+      const tab = new Tab(t.spaceId, t.url, this.sessionFor(t.spaceId), this.hooks, t.title)
+      tab.pinned = t.pinned
+      tab.favicon = t.favicon
+      this.tabs.push(tab)
+      if (t.active) this.activeBySpace.set(t.spaceId, tab.id)
+      if (t.active && t.spaceId === this.activeSpace) active = tab
+    }
+    if (!this.tabs.some((t) => t.spaceId === this.activeSpace)) this.newTab()
+    else this.activate((active ?? this.tabs.find((t) => t.spaceId === this.activeSpace)!).id)
+  }
+
+  save(): void {
+    if (this.saveTimer) clearTimeout(this.saveTimer)
+    this.saveTimer = setTimeout(() => this.saveNow(), 800)
+  }
+
+  saveNow(): void {
+    const actives = new Set(this.activeBySpace.values())
+    const data: SavedSession = {
+      spaces: this.spaces,
+      activeSpace: this.activeSpace,
+      tabs: this.tabs.map((t) => ({ spaceId: t.spaceId, url: t.url, title: t.title, pinned: t.pinned, favicon: t.favicon, active: actives.has(t.id) }))
+    }
+    store.writeJson('session.json', data)
+  }
+
+  saveSettings(): void {
+    store.writeJson('settings.json', this.settings)
+  }
+
+  // ---------- UI messaging ----------
+  send(channel: string, data?: unknown): void {
+    if (!this.ui.webContents.isDestroyed()) this.ui.webContents.send(channel, data)
+  }
+
+  state(): BrowserState {
+    return {
+      tabs: this.tabs.map((t) => t.info()),
+      activeId: this.active?.id ?? null,
+      spaces: this.spaces,
+      activeSpace: this.activeSpace,
+      fullscreen: this.fullscreen
+    }
+  }
+
+  pushState(): void { this.send('state', this.state()) }
+  pushTab(t: Tab): void { this.send('tab', t.info()) }
+  pushAll(): void {
+    this.pushState()
+    this.send('settings', this.settings)
+    this.send('vpn', vpn.vpnState())
+    this.send('update', updater.updateState())
+  }
+
+  // ---------- API exposed to the UI ----------
+  api = {
+    newTab: (url?: string) => { this.newTab(url ? this.resolveInput(url) : NEWTAB) },
+    navigate: (text: string) => {
+      const t = this.active ?? this.newTab()
+      t.navigate(this.resolveInput(text))
+      this.showActive()
+      this.pushState()
+    },
+    activate: (id: number) => this.activate(id),
+    reopenClosed: () => this.reopenClosed(),
+    close: (id: number) => this.close(id),
+    back: () => this.active?.wc?.navigationHistory.goBack(),
+    forward: () => this.active?.wc?.navigationHistory.goForward(),
+    reload: () => {
+      const t = this.active
+      if (t?.wc) t.loading ? t.wc.stop() : t.wc.reload()
+      else if (t) { t.ensureView(); this.showActive() }
+    },
+    togglePin: (id: number) => {
+      const t = this.tabs.find((x) => x.id === id)
+      if (!t) return
+      t.pinned = !t.pinned
+      this.tabs = [...this.tabs.filter((x) => x.pinned), ...this.tabs.filter((x) => !x.pinned)]
+      this.pushState(); this.save()
+    },
+    toggleMute: (id: number) => {
+      const t = this.tabs.find((x) => x.id === id)
+      if (!t) return
+      t.muted = !t.muted
+      t.wc?.setAudioMuted(t.muted)
+      this.pushTab(t)
+    },
+    sleepTab: (id: number) => { const t = this.tabs.find((x) => x.id === id); if (t) this.sleepTab(t, 0) },
+    duplicate: (id: number) => { const t = this.tabs.find((x) => x.id === id); if (t) this.newTab(t.url, { after: t, spaceId: t.spaceId }) },
+    moveTab: (id: number, toIndex: number) => {
+      const t = this.tabs.find((x) => x.id === id)
+      if (!t) return
+      const space = this.tabs.filter((x) => x.spaceId === t.spaceId && x !== t)
+      space.splice(toIndex, 0, t)
+      this.tabs = [...this.tabs.filter((x) => x.spaceId !== t.spaceId), ...space]
+      this.pushState(); this.save()
+    },
+    moveTabToSpace: (id: number, spaceId: string) => {
+      const t = this.tabs.find((x) => x.id === id)
+      if (!t || t.spaceId === spaceId) return
+      // Different Space = different cookie jar: reopen there.
+      this.close(id)
+      this.newTab(t.url, { spaceId, background: true, title: t.title })
+    },
+    zoom: (dir: number) => { if (this.active) this.zoom(this.active, dir) },
+    setContentBounds: (b: { x: number; y: number; width: number; height: number }) => {
+      this.content = { x: Math.round(b.x), y: Math.round(b.y), width: Math.max(1, Math.round(b.width)), height: Math.max(1, Math.round(b.height)) }
+      this.layoutTab()
+    },
+    setOverlay: (on: boolean) => this.setOverlay(on),
+    focusPage: () => this.active?.view?.webContents.focus(),
+    find: (text: string, forward = true, findNext = false) => {
+      const wc = this.active?.wc
+      if (!wc) return
+      if (!text) wc.stopFindInPage('clearSelection')
+      else wc.findInPage(text, { forward, findNext })
+    },
+    stopFind: () => this.active?.wc?.stopFindInPage('clearSelection'),
+    suggest: (q: string) => {
+      const s = store.suggest(q)
+      const ql = q.toLowerCase()
+      const tabs = this.tabs
+        .filter((t) => t !== this.active && (t.title.toLowerCase().includes(ql) || t.url.toLowerCase().includes(ql)))
+        .slice(0, 3)
+        .map((t) => ({ url: t.url, title: t.title, kind: 'tab' as const, tabId: t.id }))
+      return [...tabs, ...s]
+    },
+    topSites: () => store.topSites(8),
+    history: () => store.recentHistory(),
+    clearHistory: () => store.clearHistory(),
+    bookmarks: () => store.bookmarks(),
+    toggleBookmark: () => {
+      const t = this.active
+      if (!t || isInternal(t.url)) return false
+      const on = store.toggleBookmark(t.url, t.title)
+      this.send('bookmarked', on)
+      return on
+    },
+    isBookmarked: (url: string) => store.isBookmarked(url),
+    totals: () => ({ blocked: store.stat('blocked') }),
+    // spaces
+    addSpace: (name: string, color: string) => {
+      const sp: Space = { id: Math.random().toString(36).slice(2, 8), name, color, vpn: false }
+      this.spaces.push(sp)
+      this.activeSpace = sp.id
+      this.newTab(NEWTAB, { spaceId: sp.id })
+      return sp
+    },
+    updateSpace: async (id: string, patch: Partial<Space>) => {
+      const sp = this.spaces.find((s) => s.id === id)
+      if (!sp) return
+      Object.assign(sp, patch, { id })
+      if ('vpn' in patch) await vpn.routeSession(this.sessionFor(id), !!sp.vpn)
+      this.pushState(); this.save()
+    },
+    removeSpace: (id: string) => {
+      if (this.spaces.length < 2) return
+      for (const t of this.tabs.filter((t) => t.spaceId === id)) { if (t.view) this.win.contentView.removeChildView(t.view); t.destroyView() }
+      this.tabs = this.tabs.filter((t) => t.spaceId !== id)
+      this.spaces = this.spaces.filter((s) => s.id !== id)
+      if (this.activeSpace === id) this.api.switchSpace(this.spaces[0].id)
+      this.pushState(); this.save()
+    },
+    switchSpace: (id: string) => {
+      if (!this.spaces.some((s) => s.id === id)) return
+      this.activeSpace = id
+      const t = this.active ?? this.tabs.find((x) => x.spaceId === id)
+      if (t) this.activate(t.id)
+      else this.newTab(NEWTAB, { spaceId: id })
+    },
+    clearSpaceData: async (id: string) => {
+      await this.sessionFor(id).clearStorageData()
+      await this.sessionFor(id).clearCache()
+    },
+    // settings
+    setSettings: (patch: Partial<Settings>) => {
+      const prev = this.settings
+      this.settings = { ...prev, ...patch, limits: { ...prev.limits, ...(patch.limits || {}) } }
+      if (patch.adblock !== undefined) adblock.setEnabled(patch.adblock)
+      if (patch.allowlist) adblock.setAllowlist(patch.allowlist)
+      if (patch.limits) control.setLimits(this.settings.limits)
+      this.saveSettings()
+      this.send('settings', this.settings)
+      return this.settings
+    },
+    setTitleBar: (color: string, symbol: string) => {
+      try { this.win.setTitleBarOverlay({ color, symbolColor: symbol, height: 40 }) } catch { /* unsupported */ }
+      nativeTheme.themeSource = 'dark'
+    },
+    toggleSiteShield: () => {
+      const t = this.active
+      if (!t || isInternal(t.url)) return
+      let host = ''
+      try { host = new URL(t.url).hostname.replace(/^www\./, '') } catch { return }
+      const list = new Set(this.settings.allowlist)
+      if (list.has(host)) list.delete(host)
+      else list.add(host)
+      this.api.setSettings({ allowlist: [...list] })
+      t.wc?.reload()
+    },
+    resolvePermission: (id: number, ok: boolean) => {
+      this.pendingPerms.get(id)?.(ok)
+      this.pendingPerms.delete(id)
+    },
+    openDownload: (path: string) => shell.openPath(path),
+    showDownload: (path: string) => shell.showItemInFolder(path),
+    clearDownloads: () => {
+      for (const [k, d] of this.downloads) if (d.state !== 'progressing') this.downloads.delete(k)
+      this.send('downloads', [...this.downloads.values()].reverse())
+    },
+    popOut: () => { if (this.active) this.popOutVideo(this.active) },
+    init: () => { this.pushAll(); return true },
+    updState: () => updater.updateState(),
+    updCheck: () => updater.check(),
+    updDownload: () => updater.download(),
+    updInstall: () => { this.saveNow(); updater.install() },
+    aiState: () => ai.aiState(),
+    aiSetProvider: (p: ai.Provider) => ai.setProvider(p),
+    aiSetKey: (p: ai.Provider, key: string) => ai.setKey(p, key),
+    aiRemoveKey: (p: ai.Provider) => ai.removeKey(p),
+    aiReset: () => ai.reset(),
+    aiStop: () => ai.stop(),
+    aiCapture: () => this.aiCapture(),
+    aiAsk: (q: ai.Ask) => ai.ask(q, (t) => this.send('ai-delta', t)),
+    spacesMenu: () => {
+      Menu.buildFromTemplate([
+        ...this.spaces.map((s) => ({
+          label: s.name + (s.vpn ? '  · VPN' : ''),
+          type: 'radio' as const,
+          checked: s.id === this.activeSpace,
+          click: () => this.api.switchSpace(s.id)
+        })),
+        { type: 'separator' },
+        {
+          label: 'New Space',
+          click: () => {
+            const colors = ['#22d3ee', '#e879f9', '#8b7cff', '#3ddc97', '#fbbf24', '#fb7185', '#60a5fa']
+            const sp = this.api.addSpace('Space ' + (this.spaces.length + 1), colors[this.spaces.length % colors.length])
+            this.send('command', 'rename-space:' + sp.id)
+          }
+        },
+        { label: 'Options for this Space…', click: () => this.api.spaceMenu(this.activeSpace) }
+      ]).popup()
+    },
+    tabMenu: (id: number) => {
+      const t = this.tabs.find((x) => x.id === id)
+      if (!t) return
+      Menu.buildFromTemplate([
+        { label: 'New tab below', click: () => this.newTab(NEWTAB, { after: t, spaceId: t.spaceId }) },
+        { label: 'Duplicate', click: () => this.api.duplicate(id) },
+        { label: t.pinned ? 'Unpin' : 'Pin', click: () => this.api.togglePin(id) },
+        { label: t.muted ? 'Unmute' : 'Mute', click: () => this.api.toggleMute(id) },
+        { label: 'Sleep now', enabled: !!t.wc && t !== this.active, click: () => this.api.sleepTab(id) },
+        { label: 'Copy address', click: () => clipboard.writeText(t.url) },
+        {
+          label: 'Move to Space',
+          submenu: this.spaces.filter((s) => s.id !== t.spaceId).map((s) => ({ label: s.name, click: () => this.api.moveTabToSpace(id, s.id) })),
+          enabled: this.spaces.length > 1
+        },
+        { type: 'separator' },
+        { label: 'Close', click: () => this.close(id) },
+        {
+          label: 'Close other tabs',
+          click: () => { for (const o of this.tabs.filter((x) => x.spaceId === t.spaceId && x !== t && !x.pinned)) this.close(o.id) }
+        }
+      ]).popup()
+    },
+    spaceMenu: (id: string) => {
+      const sp = this.spaces.find((s) => s.id === id)
+      if (!sp) return
+      const colors: [string, string][] = [['Cyan', '#22d3ee'], ['Magenta', '#e879f9'], ['Violet', '#8b7cff'], ['Mint', '#3ddc97'], ['Amber', '#fbbf24'], ['Coral', '#fb7185'], ['Sky', '#60a5fa']]
+      Menu.buildFromTemplate([
+        { label: 'Rename…', click: () => this.send('command', 'rename-space:' + id) },
+        { label: 'Colour', submenu: colors.map(([n, c]) => ({ label: n, type: 'radio', checked: sp.color === c, click: () => this.api.updateSpace(id, { color: c }) })) },
+        { label: 'Route through VPN', type: 'checkbox', checked: sp.vpn, click: () => this.api.updateSpace(id, { vpn: !sp.vpn }) },
+        { label: 'Clear cookies & site data', click: () => this.api.clearSpaceData(id) },
+        { type: 'separator' },
+        { label: 'Delete Space', enabled: this.spaces.length > 1, click: () => this.api.removeSpace(id) }
+      ]).popup()
+    },
+    // vpn
+    vpnLink: (account: string) => vpn.linkMullvad(account),
+    vpnImport: (conf: string) => vpn.importConf(conf),
+    vpnUnlink: () => vpn.unlink(),
+    vpnServers: () => vpn.servers(),
+    vpnConnect: (serverId?: string) => vpn.connect(serverId),
+    vpnDisconnect: () => vpn.disconnect(),
+    vpnState: () => vpn.vpnState(),
+    version: () => ({ app: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome })
+  }
+
+  registerIpc(): void {
+    ipcMain.handle('abyss', async (e, method: string, ...args: unknown[]) => {
+      if (e.sender !== this.ui.webContents) throw new Error('forbidden')
+      const fn = (this.api as Record<string, (...a: unknown[]) => unknown>)[method]
+      if (!fn) throw new Error('unknown method ' + method)
+      return await fn(...args)
+    })
+  }
+}
+
+function errorPage(desc: string, url: string): string {
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+  return `<head><title>Can't reach this page</title><style>
+    body{margin:0;height:100vh;display:grid;place-items:center;background:#060914;color:#cfe3ff;font:15px system-ui}
+    .b{max-width:520px;padding:32px}h1{font-size:22px;margin:0 0 8px;color:#7ee8ff}code{color:#ff7ad9;word-break:break-all}
+    button{margin-top:18px;background:#0e1a33;color:#7ee8ff;border:1px solid #1f3a66;border-radius:8px;padding:8px 16px;cursor:pointer}
+  </style></head><body><div class="b"><h1>Can't reach this page</h1><p><code>${esc(url)}</code></p>
+  <p>${esc(desc.replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase())}</p><button onclick="location.reload()">Try again</button></div></body>`
+}

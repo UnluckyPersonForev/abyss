@@ -1,0 +1,101 @@
+// Chrome-style tab strip across the top of the window. Tabs shrink as more open; pinned tabs are icons.
+import { useEffect, useRef, useState } from 'react'
+import { call, hostOf, type BrowserState } from '../api'
+import { sfx } from '../sounds'
+import { Favicon } from './Sidebar'
+import { Icon } from './Icon'
+
+interface Props {
+  state: BrowserState
+  renameSpace: string | null
+  onRenamed: () => void
+}
+
+export default function TabStrip({ state, renameSpace, onRenamed }: Props) {
+  const tabs = state.tabs.filter((t) => t.spaceId === state.activeSpace)
+  const space = state.spaces.find((s) => s.id === state.activeSpace)
+  const [drag, setDrag] = useState<number | null>(null)
+  const [over, setOver] = useState<number | null>(null)
+  const [name, setName] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!renameSpace) return
+    setName(state.spaces.find((s) => s.id === renameSpace)?.name ?? '')
+    setTimeout(() => { input.current?.focus(); input.current?.select() }, 0)
+  }, [renameSpace])
+
+  const commit = () => {
+    if (renameSpace && name.trim()) call('updateSpace', renameSpace, { name: name.trim() })
+    onRenamed()
+  }
+
+  const drop = (i: number) => {
+    if (drag != null) call('moveTab', drag, i)
+    setDrag(null)
+    setOver(null)
+  }
+
+  return (
+    <div className="tabstrip drag">
+      {renameSpace ? (
+        <input
+          ref={input}
+          className="space-input nodrag"
+          value={name}
+          placeholder="Space name"
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') onRenamed() }}
+          onBlur={commit}
+        />
+      ) : (
+        <button
+          className="space-btn nodrag"
+          style={{ ['--c' as any]: space?.color ?? 'var(--accent)' }}
+          title="Spaces — separate tabs, cookies and logins. Click to switch, right-click for options."
+          onClick={() => call('spacesMenu')}
+          onContextMenu={(e) => { e.preventDefault(); if (space) call('spaceMenu', space.id) }}
+        >
+          <span className="space-dot">{space?.name.slice(0, 1).toUpperCase()}</span>
+          <span className="space-name">{space?.name}</span>
+          {space?.vpn && <span className="space-vpn" />}
+        </button>
+      )}
+
+      <div className="strip-tabs" onDragOver={(e) => e.preventDefault()} onDrop={() => drop(tabs.length)}>
+        {tabs.map((t, i) => (
+          <div
+            key={t.id}
+            className={'ttab nodrag' + (t.id === state.activeId ? ' active' : '') + (t.pinned ? ' pinned' : '') + (t.sleeping ? ' asleep' : '') + (over === i ? ' over' : '')}
+            draggable
+            onDragStart={() => setDrag(t.id)}
+            onDragOver={(e) => { e.preventDefault(); setOver(i) }}
+            onDragLeave={() => setOver(null)}
+            onDrop={(e) => { e.stopPropagation(); drop(i) }}
+            onMouseDown={(e) => { if (e.button === 0) { sfx.click(); call('activate', t.id) } }}
+            onAuxClick={(e) => { if (e.button === 1) { sfx.close(); call('close', t.id) } }}
+            onContextMenu={(e) => { e.preventDefault(); call('tabMenu', t.id) }}
+            title={t.title + (t.sleeping ? ' — asleep' : '')}
+          >
+            <Favicon tab={t} />
+            {!t.pinned && <span className="tab-title">{t.title || hostOf(t.url) || 'New Tab'}</span>}
+            {(t.audible || t.muted) && (
+              <button className="tab-audio" title={t.muted ? 'Unmute' : 'Mute'} onMouseDown={(e) => e.stopPropagation()} onClick={() => call('toggleMute', t.id)}>
+                <Icon name={t.muted ? 'muted' : 'sound'} size={13} />
+              </button>
+            )}
+            {!t.pinned && (
+              <button className="tab-close" title="Close (Ctrl+W)" onMouseDown={(e) => e.stopPropagation()} onClick={() => { sfx.close(); call('close', t.id) }}>
+                <Icon name="x" size={13} />
+              </button>
+            )}
+          </div>
+        ))}
+        <button className="strip-new nodrag" title="New tab (Ctrl+T)" onClick={() => { sfx.open(); call('newTab') }}>
+          <Icon name="plus" />
+        </button>
+      </div>
+      <div className="caption-space" />
+    </div>
+  )
+}
