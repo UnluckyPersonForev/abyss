@@ -4,6 +4,7 @@ export interface TabInfo {
   id: number
   spaceId: string
   identity: string // account id, or 'incognito' / 'guest'
+  wcId?: number // live page id (extensions toolbar)
   url: string
   title: string
   favicon?: string

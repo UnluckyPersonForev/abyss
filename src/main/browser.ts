@@ -1,6 +1,6 @@
 // The browser window: UI view (React) underneath, the active tab's view on top of the content area.
 import {
-  app, BaseWindow, WebContentsView, WebContents, Menu, clipboard, session, Session, shell,
+  app, BaseWindow, WebContentsView, WebContents, Menu, MenuItem, clipboard, session, Session, shell,
   ipcMain, Input, nativeTheme, dialog
 } from 'electron'
 import { join, parse } from 'path'
@@ -16,6 +16,8 @@ import * as importer from './importer'
 import * as defaultBrowser from './defaultbrowser'
 import * as google from './google'
 import * as passwords from './passwords'
+import * as content from './content'
+import * as ext from './extensions'
 import { CHROME_UA } from './identity'
 import { isPrivate, type Account, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Space } from '../shared/types'
 
@@ -101,6 +103,17 @@ export class Browser {
       this.win.show()
       this.pushAll()
     })
+    ext.init({
+      win: this.win,
+      createTab: (url, active, ses) => {
+        const identity = [...this.sessions.entries()].find(([, s]) => s === ses)?.[0]
+        const t = this.newTab(url, { background: !active, identity })
+        t.ensureView()
+        return t.wc
+      },
+      selectTab: (wc) => { const t = this.tabOf(wc); if (t) this.activate(t.id) },
+      removeTab: (wc) => { const t = this.tabOf(wc); if (t) this.close(t.id) }
+    })
     this.restore()
     this.registerIpc()
     this.registerPasswordIpc()
@@ -139,6 +152,7 @@ export class Browser {
       return this.permMemory[origin + '|' + permission] === true
     })
     s.on('will-download', (_e, item) => this.onDownload(item))
+    if (!isPrivate(identity)) ext.attach(s) // Chrome extensions (beta): not in Incognito/Guest
     s.webRequest.onCompleted((d) => {
       const len = d.responseHeaders?.['content-length']?.[0] ?? d.responseHeaders?.['Content-Length']?.[0]
       if (len) control.countBytes(+len || 0)
@@ -180,6 +194,7 @@ export class Browser {
     this.activeBySpace.set(tab.spaceId, tab.id)
     tab.lastActive = Date.now()
     if (!isInternal(tab.url)) tab.ensureView()
+    if (tab.wc && !isPrivate(tab.identity)) ext.selectTab(tab.wc)
     this.showActive()
     this.pushState()
     this.save()
@@ -339,6 +354,7 @@ export class Browser {
 
   wire(tab: Tab): void {
     const wc = tab.view!.webContents
+    if (!isPrivate(tab.identity)) ext.addTab(wc)
     wc.setWindowOpenHandler(({ url, disposition, features }) => {
       if (disposition === 'new-window' && /width|height|popup/.test(features)) {
         return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, backgroundColor: '#ffffff' } }
@@ -543,7 +559,15 @@ export class Browser {
       )
     }
     items.push({ label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) })
-    Menu.buildFromTemplate(items).popup()
+    const menu = Menu.buildFromTemplate(items)
+    // extension menu items (Chrome extensions beta) go just above Inspect
+    const extItems = isPrivate(tab.identity) ? [] : ext.contextItems(wc, p)
+    if (extItems.length) {
+      let at = menu.items.length - 1
+      for (const it of extItems) menu.insert(at++, it)
+      menu.insert(at, new MenuItem({ type: 'separator' }))
+    }
+    menu.popup()
   }
 
   // Screenshot of the visible part of the active tab, downscaled for the AI (long side ≤ 1568 px).
@@ -962,6 +986,10 @@ export class Browser {
       return true
     },
     pwCount: () => passwords.count(),
+    // extensions (beta)
+    extList: () => ext.list(),
+    extRemove: (id: string) => ext.remove(id),
+    openWebStore: () => { this.newTab('https://chromewebstore.google.com/', { identity: this.active && !isPrivate(this.active.identity) ? this.active.identity : undefined }) },
     // archive
     archiveList: (q?: string) => store.listArchive(q ?? ''),
     archiveRestore: (id: number) => {
@@ -988,6 +1016,28 @@ export class Browser {
     updCheck: () => updater.check(),
     updDownload: () => updater.download(),
     updInstall: () => { this.saveNow(); updater.install() },
+    // content for AI / read aloud
+    pageContent: async (tabId?: number) => {
+      const t = tabId ? this.tabs.find((x) => x.id === tabId) : this.active
+      if (!t?.wc || isInternal(t.url)) throw new Error('Open a web page first.')
+      return content.readable(t.wc)
+    },
+    videoContent: async () => {
+      const t = this.active
+      if (!t?.wc || !content.isVideo(t.url)) throw new Error('Open a YouTube video first.')
+      return content.videoTranscript(t.wc)
+    },
+    tabsForCompare: () => this.tabs.filter((t) => !isInternal(t.url) && t.spaceId === this.activeSpace).map((t) => ({ id: t.id, title: t.title, url: t.url, sleeping: t.sleeping })),
+    compareContent: async (ids: number[]) => {
+      const out: content.PageContent[] = []
+      for (const id of ids.slice(0, 5)) {
+        const t = this.tabs.find((x) => x.id === id)
+        if (!t) continue
+        if (!t.wc) { t.ensureView(); await new Promise((r) => setTimeout(r, 4000)) } // wake sleeping tabs
+        if (t.wc) { const c = await content.readable(t.wc); out.push({ ...c, text: c.text.slice(0, 15000) }) }
+      }
+      return out
+    },
     aiState: () => ai.aiState(),
     aiSetProvider: (p: ai.Provider) => ai.setProvider(p),
     aiSetKey: (p: ai.Provider, key: string) => ai.setKey(p, key),

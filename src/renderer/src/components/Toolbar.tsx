@@ -21,6 +21,14 @@ interface Props {
   state: BrowserState
 }
 
+declare module 'react' {
+  namespace JSX {
+    interface IntrinsicElements {
+      'browser-action-list': { partition?: string; tab?: string; alignment?: string; class?: string; key?: string }
+    }
+  }
+}
+
 const gb = (mb: number) => (mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB')
 
 export default function Toolbar({ tab, addressRef, settings, vpn, stats, panel, downloads, togglePanel, holdOverlay, openPalette, update, state }: Props) {
@@ -142,6 +150,15 @@ export default function Toolbar({ tab, addressRef, settings, vpn, stats, panel, 
       </div>
 
       <div className="tools nodrag">
+        {tab?.wcId && !['incognito', 'guest'].includes(tab.identity) && (
+          <browser-action-list
+            key={tab.identity}
+            class="ext-actions"
+            partition={state.accounts.find((a) => a.id === tab.identity)?.partition}
+            tab={String(tab.wcId)}
+            alignment="bottom left"
+          />
+        )}
         {update && ['available', 'downloading', 'ready'].includes(update.state) && (
           <button
             className={'pill update ' + update.state}

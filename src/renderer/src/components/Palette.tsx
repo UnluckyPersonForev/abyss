@@ -5,6 +5,7 @@ import { THEMES } from '../themes'
 import { sfx } from '../sounds'
 import type { PanelId } from '../App'
 import { Icon } from './Icon'
+import { readActiveTab } from '../readAloud'
 
 interface Item { id: string; label: string; hint?: string; icon: string; run: () => void }
 
@@ -39,6 +40,8 @@ export default function Palette({ state, settings, onClose, openPanel }: { state
     { id: 'shieldsite', label: 'Toggle Shields on this site', icon: 'shield', run: () => call('toggleSiteShield') },
     { id: 'adblock', label: (settings.adblock ? 'Turn off' : 'Turn on') + ' ad blocker everywhere', icon: 'shield', run: () => call('setSettings', { adblock: !settings.adblock }) },
     { id: 'pop', label: 'Pop out video', icon: 'popout', run: () => call('popOut') },
+    { id: 'read', label: 'Read page aloud', icon: 'sound', run: () => { readActiveTab().catch(() => {}) } },
+    { id: 'aisum', label: 'AI: summarize page or video, compare tabs', icon: 'spark', run: () => openPanel('ai') },
     { id: 'dl', label: 'Downloads', hint: 'Ctrl+J', icon: 'download', run: () => openPanel('downloads') },
     { id: 'hist', label: 'History', hint: 'Ctrl+H', icon: 'history', run: () => openPanel('history') },
     { id: 'settings', label: 'Settings', icon: 'gear', run: () => openPanel('settings') },

@@ -114,6 +114,30 @@ function Import() {
   )
 }
 
+interface ExtInfo { id: string; name: string; version: string; icon?: string }
+
+function Extensions() {
+  const [list, setList] = useState<ExtInfo[] | null>(null)
+  const load = () => call<ExtInfo[]>('extList').then(setList)
+  useEffect(() => { load(); const t = setInterval(load, 4000); return () => clearInterval(t) }, [])
+  return (
+    <div className="exts">
+      <p className="muted">Install from the Chrome Web Store with <b>Add to Chrome</b>. Most popular extensions work; some don't yet. Extensions are off in Incognito and Guest.</p>
+      <button className="btn" onClick={() => call('openWebStore')}><Icon name="globe" size={14} /> Open Chrome Web Store</button>
+      <ul className="pw-list">
+        {(list ?? []).map((e) => (
+          <li key={e.id}>
+            {e.icon ? <img src={e.icon} alt="" /> : <Icon name="zap" />}
+            <div className="pw-main"><b>{e.name}</b><span className="muted small">{e.version}</span></div>
+            <button className="link small danger" onClick={() => call('extRemove', e.id).then(load)}>Remove</button>
+          </li>
+        ))}
+        {list && !list.length && <li className="muted">No extensions yet.</li>}
+      </ul>
+    </div>
+  )
+}
+
 function SearchEverything({ settings }: { settings: Settings }) {
   const [n, setN] = useState<number | null>(null)
   const refresh = () => call<{ count: number }>('pagesInfo').then((r) => setN(r.count))
@@ -195,6 +219,9 @@ export default function SettingsPanel({ settings, update, state }: { settings: S
 
       <h3>Updates</h3>
       <Updates u={update} />
+
+      <h3>Extensions <span className="beta">beta</span></h3>
+      <Extensions />
 
       <h3>Search everything</h3>
       <SearchEverything settings={settings} />

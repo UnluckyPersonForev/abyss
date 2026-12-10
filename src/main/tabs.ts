@@ -142,6 +142,7 @@ export class Tab {
       id: this.id,
       spaceId: this.spaceId,
       identity: this.identity,
+      wcId: wc?.id,
       url: this.url,
       title: this.title,
       favicon: this.favicon,

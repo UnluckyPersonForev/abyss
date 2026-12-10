@@ -10,6 +10,8 @@ import Palette from './components/Palette'
 import FindBar from './components/FindBar'
 import PermissionBar from './components/PermissionBar'
 import PasswordBar, { type PwOffer } from './components/PasswordBar'
+import ReadAloudBar from './components/ReadAloudBar'
+import { readActiveTab } from './readAloud'
 import PasswordsPanel from './panels/PasswordsPanel'
 import ArchivePanel from './panels/ArchivePanel'
 import ControlPanel from './panels/ControlPanel'
@@ -63,6 +65,7 @@ export default function App() {
         else if (cmd === 'downloads') setPanel((p) => (p === 'downloads' ? null : 'downloads'))
         else if (cmd === 'history') setPanel((p) => (p === 'history' ? null : 'history'))
         else if (cmd === 'passwords') setPanel('passwords')
+        else if (cmd === 'read-aloud') readActiveTab().catch(() => {})
         else if (cmd === 'archive') setPanel('archive')
         else if (cmd === 'control') setPanel((p) => (p === 'control' ? null : 'control'))
         else if (cmd === 'toggle-sidebar') call('setSettings', { sidebarCollapsed: !settingsRef.current?.sidebarCollapsed })
@@ -146,6 +149,7 @@ export default function App() {
           update={update}
         />
         {find && <FindBar onClose={() => { setFind(false); call('stopFind') }} />}
+        <ReadAloudBar />
         {pwOffer && <PasswordBar offer={pwOffer} onDone={() => setPwOffer(null)} />}
         {perms.length > 0 && (
           <PermissionBar ask={perms[0]} onDone={(ok) => { call('resolvePermission', perms[0].id, ok); setPerms((l) => l.slice(1)) }} />

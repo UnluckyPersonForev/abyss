@@ -3,6 +3,10 @@ import { ReactNode, useEffect, useRef, useState } from 'react'
 import { call, on } from '../api'
 import { sfx } from '../sounds'
 import { Icon } from '../components/Icon'
+import { readActiveTab } from '../readAloud'
+
+type Doc = { title: string; url: string; text: string; kind?: 'page' | 'video transcript'; how?: string; hasCaptions?: boolean }
+const errMsg = (e: any) => String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 export interface AiMsg { role: 'user' | 'ai'; text: string; image?: string; error?: boolean }
 export interface AiAttach { image?: string; text?: string; page?: { title: string; url: string }; error?: string }
@@ -33,22 +37,64 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach }: {
   }, [])
   useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [msgs])
 
-  const send = async (text = q) => {
-    if (busy || (!text.trim() && !attach?.image)) return
+  const [picking, setPicking] = useState<{ id: number; title: string; on: boolean }[] | null>(null)
+  const [tool, setTool] = useState('')
+
+  const send = async (text = q, extra?: { docs: Doc[]; label: string; video?: string }) => {
+    if (busy || (!text.trim() && !attach?.image && !extra)) return
     sfx.click()
-    const image = attach?.image
-    setMsgs((m) => [...m, { role: 'user', text: text.trim() || 'What is on this screen?', image }, { role: 'ai', text: '' }])
+    const image = extra ? undefined : attach?.image
+    setMsgs((m) => [...m, { role: 'user', text: extra?.label ?? (text.trim() || 'What is on this screen?'), image }, { role: 'ai', text: '' }])
     setQ('')
     setBusy(true)
     try {
-      await call('aiAsk', { text, image, page: attach?.page })
-      setAttach(null)
+      await call('aiAsk', { text, image, page: extra ? undefined : attach?.page, docs: extra?.docs, video: extra?.video })
+      if (!extra) setAttach(null)
     } catch (e: any) {
       const msg = String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
       setMsgs((m) => [...m.filter((x, i) => !(i === m.length - 1 && x.role === 'ai' && !x.text)), { role: 'ai', text: msg, error: true }])
     }
     setBusy(false)
   }
+
+  // One-click tools: fetch the content in the main process, then ask.
+  const runTool = async (name: string, fn: () => Promise<void>) => {
+    if (busy) return
+    setTool(name)
+    try { await fn() } catch (e) { setMsgs((m) => [...m, { role: 'ai', text: errMsg(e), error: true }]) }
+    setTool('')
+  }
+  const summarizePage = () => runTool('page', async () => {
+    const d = await call<Doc>('pageContent')
+    await send('Summarize this page for me: the main point first, then the key details as a short list.', { docs: [d], label: 'Summarize this page: ' + d.title })
+  })
+  const summarizeVideo = () => runTool('video', async () => {
+    const d = await call<Doc>('videoContent')
+    const ask = 'Summarize this video: what it is about in one or two sentences, then the key points in order, with timestamps where you can.'
+    if (st?.provider === 'gemini') {
+      // Gemini watches the video itself from the link
+      await send(ask, { docs: d.how === 'description' ? [] : [d], label: 'Summarize this video: ' + d.title, video: d.url })
+      return
+    }
+    if (d.how === 'description') {
+      setMsgs((m) => [...m, { role: 'ai', text: '_YouTube no longer gives out transcripts automatically. For a full summary, open **…more → Show transcript** under the video and press Summarize video again — or switch to **Gemini**, which watches the video itself. Summarizing from the title and description for now._' }])
+      if (!d.text) throw new Error('This video has no description either.')
+    }
+    await send(ask + (d.how === 'description' ? ' Only the title and description are available, so say so and keep it short.' : ''), { docs: [d], label: 'Summarize this video: ' + d.title })
+  })
+  const startCompare = () => runTool('compare', async () => {
+    const tabs = await call<{ id: number; title: string }[]>('tabsForCompare')
+    if (tabs.length < 2) throw new Error('Open at least two web pages in this Space to compare them.')
+    setPicking(tabs.map((t, i) => ({ id: t.id, title: t.title, on: i < 3 })))
+  })
+  const runCompare = () => runTool('compare', async () => {
+    const ids = (picking ?? []).filter((t) => t.on).map((t) => t.id)
+    setPicking(null)
+    if (ids.length < 2) throw new Error('Pick at least two tabs.')
+    const docs = await call<Doc[]>('compareContent', ids)
+    await send('Compare these pages. Start with a one-line verdict, then a short table of the differences that matter, then which one fits which need.', { docs, label: 'Compare ' + docs.length + ' tabs: ' + docs.map((d) => d.title).join(' · ') })
+  })
+  const readAloud = () => runTool('read', () => readActiveTab())
 
   if (!st) return null
   const hasKey = st.provider === 'claude' ? st.hasClaude : st.hasGemini
@@ -97,6 +143,21 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach }: {
               {QUICK.map((t) => <button key={t} onClick={() => send(t)} disabled={busy}>{t}</button>)}
             </div>
           )}
+          {picking && (
+            <div className="ai-pick">
+              <b>Compare which tabs? (2–5)</b>
+              {picking.map((t) => (
+                <label key={t.id}><input type="checkbox" checked={t.on} onChange={(e) => setPicking(picking.map((x) => (x.id === t.id ? { ...x, on: e.target.checked } : x)))} /> {t.title}</label>
+              ))}
+              <div className="sc-actions"><button className="btn" onClick={() => setPicking(null)}>Cancel</button><button className="btn primary" onClick={runCompare}>Compare</button></div>
+            </div>
+          )}
+          <div className="ai-tools">
+            <button onClick={summarizePage} disabled={busy || !!tool} title="Summarize the page in this tab"><Icon name="doc" size={14} />{tool === 'page' ? 'Reading…' : 'Summarize page'}</button>
+            <button onClick={summarizeVideo} disabled={busy || !!tool} title="Summarize the YouTube video in this tab from its transcript"><Icon name="play" size={14} />{tool === 'video' ? 'Getting transcript…' : 'Summarize video'}</button>
+            <button onClick={startCompare} disabled={busy || !!tool} title="Compare 2–5 open tabs"><Icon name="columns" size={14} />{tool === 'compare' ? 'Loading tabs…' : 'Compare tabs'}</button>
+            <button onClick={readAloud} disabled={!!tool} title="Read this page aloud (Windows voices, free)"><Icon name="sound" size={14} />Read aloud</button>
+          </div>
           <div className="ai-input">
             <button className="icon-btn" title="Screenshot this tab (Ctrl+Shift+A)" onClick={() => call('aiCapture')}><Icon name="camera" /></button>
             <textarea

@@ -5,7 +5,9 @@ A fast, private, gamer-styled web browser for Windows, built on Chromium (Electr
 - **Shields** — ads, trackers and cookie pop-ups blocked by default (built in, not limited by Manifest V3)
 - **Performance** — live CPU/RAM, presets (Balanced / Gaming / Battery saver), tab sleeping that keeps your place, automatic Game mode
 - **VPN** — browser-only WireGuard tunnel per Space (Mullvad account number or any WireGuard `.conf`), no admin rights
-- **AI** — `Ctrl+Shift+A` sends a screenshot of the tab to a side panel (Claude with your API key, or free Gemini)
+- **AI** — `Ctrl+Shift+A` sends a screenshot of the tab to a side panel; one-click summarize page / YouTube video, compare tabs (Claude with your API key, or free Gemini)
+- **Read aloud** — any page, with Windows voices (free, offline)
+- **Chrome extensions (beta)** — Add to Abyss from the Chrome Web Store
 - **Accounts** — sign each into a Google account; Incognito and Guest tabs from the ＋ ▾ menu
 - **Passwords** — saves and fills logins (Windows-encrypted), imports Chrome's CSV export
 - **Auto-archive** — tabs unused for 12 hours are filed away, searchable and restorable

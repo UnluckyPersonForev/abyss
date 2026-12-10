@@ -5,6 +5,7 @@ import { THEMES } from '../themes'
 import { sfx } from '../sounds'
 import type { PanelId } from '../App'
 import { Icon } from './Icon'
+import { readActiveTab } from '../readAloud'
 
 interface Props {
   tab: TabInfo | null
@@ -46,6 +47,7 @@ export default function MainMenu({ tab, settings, onClose, openPanel, openPalett
         <Item icon="download" label="Downloads" hint="Ctrl+J" onClick={() => openPanel('downloads')} />
         <Item icon="key" label="Passwords" onClick={() => openPanel('passwords')} />
         <Item icon="archive" label="Archived tabs" onClick={() => openPanel('archive')} />
+        <Item icon="zap" label="Extensions (beta)" onClick={() => call('openWebStore')} />
         <Item icon="star" label="Bookmark this page" hint="Ctrl+D" disabled={!web} onClick={() => call('toggleBookmark')} />
         <div className="mm-sep" />
         <Item icon="spark" label="Ask AI about this tab" hint="Ctrl+Shift+A" onClick={() => call('aiCapture')} />
@@ -53,6 +55,7 @@ export default function MainMenu({ tab, settings, onClose, openPanel, openPalett
         <Item icon="vpn" label="VPN" onClick={() => openPanel('vpn')} />
         <Item icon="gauge" label="Performance" hint="Ctrl+Shift+G" onClick={() => openPanel('control')} />
         <Item icon="popout" label="Pop out video" disabled={!web} onClick={() => call('popOut')} />
+        <Item icon="sound" label="Read page aloud" disabled={!web} onClick={() => { readActiveTab().catch(() => {}) }} />
         <div className="mm-sep" />
         <div className="mm-row">
           <Icon name="search" />

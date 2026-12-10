@@ -85,6 +85,8 @@ export interface Ask {
   text: string
   image?: string // data:image/jpeg;base64,...
   page?: { title: string; url: string }
+  docs?: { title: string; url: string; text: string; kind?: 'page' | 'video transcript' }[] // pages/transcripts to work from
+  video?: string // YouTube link: Gemini watches the video itself; Claude ignores it and uses docs
 }
 
 /** Streams the answer through onDelta. Resolves when the answer is complete. */
@@ -92,12 +94,16 @@ export async function ask(q: Ask, onDelta: (t: string) => void): Promise<void> {
   if (busy) throw new Error('Still answering the last question.')
   const key = keys[keys.provider]
   if (!key) throw new Error('Add an API key first.')
-  const prompt = (q.page && q.image ? `Page: ${q.page.title}\nAddress: ${q.page.url}\n\n` : '') + (q.text.trim() || 'What is on this screen? Explain the important part.')
+  // Documents go first, the question last (long-context prompts work best that way).
+  const docs = (q.docs ?? []).map((d, n) =>
+    `<document index="${n + 1}" kind="${d.kind ?? 'page'}">\n<title>${d.title}</title>\n<url>${d.url}</url>\n<text>\n${d.text}\n</text>\n</document>`).join('\n\n')
+  const prompt = (docs ? docs + '\n\n' : '') +
+    (q.page && q.image ? `Page: ${q.page.title}\nAddress: ${q.page.url}\n\n` : '') + (q.text.trim() || 'What is on this screen? Explain the important part.')
   const img = q.image ? /^data:(image\/\w+);base64,(.*)$/.exec(q.image) : null
   busy = true
   try {
     if (keys.provider === 'claude') await askClaude(key, prompt, img, onDelta)
-    else await askGemini(key, prompt, img, onDelta)
+    else await askGemini(key, prompt, img, onDelta, q.video)
   } finally {
     busy = false
     abort = null
@@ -159,10 +165,11 @@ async function pickGeminiModel(key: string): Promise<string> {
   return usable[0]
 }
 
-async function askGemini(key: string, prompt: string, img: RegExpExecArray | null, onDelta: (t: string) => void) {
+async function askGemini(key: string, prompt: string, img: RegExpExecArray | null, onDelta: (t: string) => void, video?: string) {
   if (!geminiModel) geminiModel = await pickGeminiModel(key)
   const parts: unknown[] = []
   if (img) parts.push({ inline_data: { mime_type: img[1], data: img[2] } })
+  if (video) parts.push({ file_data: { file_uri: video } }) // public YouTube videos are understood natively
   parts.push({ text: prompt })
   const user = { role: 'user' as const, parts }
   const ctl = new AbortController()
