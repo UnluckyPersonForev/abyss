@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { call, type Settings } from '../api'
+import { call, type BrowserState, type Settings } from '../api'
+import { Avatar, GoogleG } from '../components/AccountMenu'
 import { THEMES } from '../themes'
 import { sfx } from '../sounds'
 import { Icon } from '../components/Icon'
@@ -31,13 +32,121 @@ function Updates({ u }: { u: UpdateState | null }) {
   )
 }
 
-export default function SettingsPanel({ settings, update }: { settings: Settings; update: UpdateState | null }) {
+const COLORS = ['#22d3ee', '#e879f9', '#8b7cff', '#3ddc97', '#fbbf24', '#fb7185', '#60a5fa']
+
+function Accounts({ state }: { state: BrowserState }) {
+  const [edit, setEdit] = useState<string | null>(null)
+  const [name, setName] = useState('')
+  const [adding, setAdding] = useState('')
+  const [cleared, setCleared] = useState<string | null>(null)
+  return (
+    <div className="accounts">
+      <p className="muted">Each account is one Google account (or none) with its own logins, cookies and site data, like Chrome profiles. Tabs of different accounts can sit side by side.</p>
+      <button className="g-btn big" onClick={() => call('addGoogleAccount')}><GoogleG size={18} /> Add Google account</button>
+      {state.accounts.map((a) => (
+        <div key={a.id} className="acct-row">
+          <Avatar identity={a.id} state={state} size={28} />
+          <div className="acct-main">
+            {edit === a.id ? (
+              <input className="mm-input" value={name} autoFocus onChange={(e) => setName(e.target.value)}
+                onBlur={() => { if (name.trim()) call('updateAccount', a.id, { name: name.trim() }); setEdit(null) }}
+                onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setEdit(null) }} />
+            ) : (
+              <button className="acct-name" title="Rename" onClick={() => { setEdit(a.id); setName(a.name) }}>{a.name}</button>
+            )}
+            {a.google ? (
+              <span className="small muted acct-google"><GoogleG size={12} /> {a.google.email} · <button className="link small" onClick={() => call('googleSignOut', a.id)}>Sign out of Google</button></span>
+            ) : (
+              <button className="g-btn" onClick={() => call('googleSignIn', a.id)}><GoogleG size={14} /> Sign in with Google</button>
+            )}
+            <div className="acct-colors">
+              {COLORS.map((c) => <button key={c} className={a.color === c ? 'on' : ''} style={{ background: c }} onClick={() => call('updateAccount', a.id, { color: c })} title="Colour" />)}
+            </div>
+          </div>
+          <div className="acct-actions">
+            <button className="link small" onClick={() => call('newTab', undefined, a.id)}>Open tab</button>
+            <button className="link small" onClick={async () => { await call('clearAccountData', a.id); setCleared(a.id) }}>{cleared === a.id ? 'Cleared ✓' : 'Sign out of all sites'}</button>
+            {state.accounts.length > 1 && <button className="link small danger" onClick={() => call('removeAccount', a.id)}>Delete</button>}
+          </div>
+        </div>
+      ))}
+      <div className="acct-add">
+        <input className="mm-input" placeholder="New account name, e.g. Work" value={adding} onChange={(e) => setAdding(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && adding.trim()) { call('addAccount', adding.trim()); setAdding('') } }} />
+        <button className="btn" disabled={!adding.trim()} onClick={() => { call('addAccount', adding.trim()); setAdding('') }}>Add account</button>
+      </div>
+      <p className="muted small">Incognito and Guest tabs: ＋ ▾ next to the tabs, or Ctrl+Shift+N. Nothing from them is saved.</p>
+      <p className="muted small">Google only lets Chrome itself sync bookmarks and passwords, so those stay on this PC.</p>
+    </div>
+  )
+}
+
+interface Source { id: string; browser: string; profile: string; bookmarks: boolean; history: boolean }
+
+function Import() {
+  const [list, setList] = useState<Source[] | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [done, setDone] = useState<Record<string, string>>({})
+  useEffect(() => { call<Source[]>('importSources').then(setList) }, [])
+  if (!list) return null
+  if (!list.length) return <p className="muted">No Chrome, Edge, Brave, Opera or Vivaldi data found on this PC.</p>
+  return (
+    <div className="import">
+      {list.map((s) => (
+        <div key={s.id} className="imp-row">
+          <div><b>{s.browser}</b> <span className="muted">· {s.profile}</span></div>
+          {done[s.id] ? <span className="small ok">{done[s.id]}</span> : (
+            <button className="btn" disabled={!!busy} onClick={async () => {
+              setBusy(s.id)
+              try {
+                const r = await call<{ bookmarks: number; history: number; note?: string }>('importRun', s.id, { bookmarks: true, history: true })
+                setDone((d) => ({ ...d, [s.id]: `✓ ${r.bookmarks} bookmarks, ${r.history} history entries` + (r.note ? '. ' + r.note : '') }))
+              } catch (e: any) {
+                setDone((d) => ({ ...d, [s.id]: String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') }))
+              }
+              setBusy(null)
+            }}>{busy === s.id ? 'Importing…' : 'Import'}</button>
+          )}
+        </div>
+      ))}
+      <p className="muted small">Imports bookmarks and history. Passwords: export them as a CSV from the other browser (Settings → Passwords → Export) — the Abyss password manager in the next update will read it.</p>
+    </div>
+  )
+}
+
+function DefaultBrowser() {
+  const [st, setSt] = useState<{ packaged: boolean; isDefault: boolean } | null>(null)
+  const [err, setErr] = useState('')
+  const refresh = () => call<{ packaged: boolean; isDefault: boolean }>('defaultState').then(setSt)
+  useEffect(() => { refresh(); window.addEventListener('focus', refresh); return () => window.removeEventListener('focus', refresh) }, [])
+  if (!st) return null
+  if (st.isDefault) return <p className="ok">✓ Abyss is your default browser.</p>
+  return (
+    <div className="updates">
+      <p className="muted">Links from Discord, email and other apps will open in Abyss. Windows asks you to confirm in its Settings: click <b>Set default</b> there.</p>
+      <button className="btn primary" disabled={!st.packaged} onClick={() => call('makeDefault').catch((e: any) => setErr(String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')))}>Make Abyss the default browser</button>
+      {!st.packaged && <p className="muted small">Available in the installed app.</p>}
+      {err && <p className="error">{err}</p>}
+    </div>
+  )
+}
+
+export default function SettingsPanel({ settings, update, state }: { settings: Settings; update: UpdateState | null; state: BrowserState }) {
   const [ver, setVer] = useState<{ app: string; chrome: string; electron: string } | null>(null)
   useEffect(() => { call<typeof ver>('version').then(setVer) }, [])
 
   return (
     <div className="settings">
       <h2><Icon name="gear" /> Settings</h2>
+      <h3>Accounts</h3>
+      <Accounts state={state} />
+
+      <h3>Default browser</h3>
+      <DefaultBrowser />
+
+      <h3>Import from another browser</h3>
+      <Import />
+
       <h3>Theme</h3>
       <div className="themes">
         {THEMES.map((t) => (
@@ -82,7 +191,7 @@ export default function SettingsPanel({ settings, update }: { settings: Settings
 
       <h3>Keyboard</h3>
       <ul className="keys">
-        {[['Ctrl+K', 'Command bar'], ['Ctrl+Shift+A', 'Ask AI about this tab'], ['Ctrl+T / Ctrl+W', 'New / close tab'], ['Ctrl+Shift+T', 'Reopen closed tab'], ['Ctrl+L', 'Address bar'], ['Ctrl+Tab', 'Next tab'], ['Ctrl+1…9', 'Go to tab'], ['Ctrl+F', 'Find in page'], ['Ctrl+Shift+G', 'Abyss Control'], ['Ctrl+D', 'Bookmark'], ['Ctrl+H / Ctrl+J', 'History / Downloads'], ['F11 / F12', 'Fullscreen / DevTools']].map(([k, v]) => (
+        {[['Ctrl+K', 'Command bar'], ['Ctrl+Shift+N', 'New Incognito tab'], ['Ctrl+Shift+A', 'Ask AI about this tab'], ['Ctrl+T / Ctrl+W', 'New / close tab'], ['Ctrl+Shift+T', 'Reopen closed tab'], ['Ctrl+L', 'Address bar'], ['Ctrl+Tab', 'Next tab'], ['Ctrl+1…9', 'Go to tab'], ['Ctrl+F', 'Find in page'], ['Ctrl+Shift+G', 'Abyss Control'], ['Ctrl+D', 'Bookmark'], ['Ctrl+H / Ctrl+J', 'History / Downloads'], ['F11 / F12', 'Fullscreen / DevTools']].map(([k, v]) => (
           <li key={k}><kbd>{k}</kbd><span>{v}</span></li>
         ))}
       </ul>

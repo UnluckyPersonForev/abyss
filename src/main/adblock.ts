@@ -1,6 +1,6 @@
 // Shields: built-in ad & tracker blocker (Ghostery engine, uBlock-compatible lists).
 // Runs in the main process, so it is unaffected by Chrome's Manifest V3 limits.
-import { app, Session } from 'electron'
+import { app, ipcMain, Session } from 'electron'
 import { ElectronBlocker } from '@ghostery/adblocker-electron'
 import { promises as fs, statSync } from 'fs'
 import { join } from 'path'
@@ -14,6 +14,15 @@ let enabled = true
 let allowed = new Set<string>()
 const counts = new Map<number, number>() // webContentsId -> blocked on current page
 let onBlocked: (wcId: number, count: number) => void = () => {}
+
+// Ghostery registers its cosmetic-filter IPC handlers globally on every enable(), which throws for the
+// second session. The handlers only use the shared engine, so drop the old pair and let it re-register.
+const IPC = ['@ghostery/adblocker/inject-cosmetic-filters', '@ghostery/adblocker/is-mutation-observer-enabled']
+function enable(s: Session) {
+  if (!blocker || blocker.isBlockingEnabled(s)) return
+  for (const ch of IPC) ipcMain.removeHandler(ch)
+  blocker.enableBlockingInSession(s)
+}
 
 const rule = (host: string) => `@@||${host}^$document`
 
@@ -36,7 +45,7 @@ export async function initAdblock(allowlist: string[], cb: typeof onBlocked): Pr
   setAllowlist(allowlist)
   blocker.on('request-blocked', (req) => count(req.tabId))
   blocker.on('request-redirected', (req) => count(req.tabId))
-  for (const s of sessions) if (enabled) blocker.enableBlockingInSession(s)
+  for (const s of sessions) if (enabled) enable(s)
 }
 
 function count(wcId: number) {
@@ -48,15 +57,17 @@ function count(wcId: number) {
 
 export function attachSession(s: Session): void {
   sessions.add(s)
-  if (blocker && enabled && !blocker.isBlockingEnabled(s)) blocker.enableBlockingInSession(s)
+  if (enabled) enable(s)
 }
 
 export function setEnabled(on: boolean): void {
   enabled = on
   if (!blocker) return
   for (const s of sessions) {
-    if (on && !blocker.isBlockingEnabled(s)) blocker.enableBlockingInSession(s)
     if (!on && blocker.isBlockingEnabled(s)) blocker.disableBlockingInSession(s)
+  }
+  for (const s of sessions) {
+    if (on) enable(s)
   }
 }
 

@@ -12,7 +12,10 @@ import * as vpn from './vpn'
 import * as control from './control'
 import * as ai from './ai'
 import * as updater from './updater'
-import type { BrowserState, DownloadInfo, PermissionAsk, Settings, Space } from '../shared/types'
+import * as importer from './importer'
+import * as defaultBrowser from './defaultbrowser'
+import * as google from './google'
+import { isPrivate, type Account, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Space } from '../shared/types'
 
 const CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`
 const ASK = new Set(['media', 'geolocation', 'notifications', 'midi', 'midiSysex', 'display-capture', 'hid', 'serial', 'usb', 'idle-detection', 'speaker-selection', 'window-management'])
@@ -28,27 +31,35 @@ const SEARCH: Record<Settings['searchEngine'], string> = {
 interface SavedSession {
   spaces: Space[]
   activeSpace: string
-  tabs: { spaceId: string; url: string; title: string; pinned: boolean; favicon?: string; active?: boolean }[]
+  accounts?: Account[]
+  privateVpn?: boolean
+  tabs: { spaceId: string; identity?: string; url: string; title: string; pinned: boolean; favicon?: string; active?: boolean }[]
 }
+
+const COLORS = ['#22d3ee', '#e879f9', '#8b7cff', '#3ddc97', '#fbbf24', '#fb7185', '#60a5fa']
+const PRIVATE_NAMES: Record<string, string> = { incognito: 'Incognito', guest: 'Guest' }
 
 export class Browser {
   win: BaseWindow
   ui: WebContentsView
   tabs: Tab[] = []
   spaces: Space[] = []
+  accounts: Account[] = []
+  privateVpn = false
   activeSpace = 'main'
   activeBySpace = new Map<string, number>()
   settings: Settings
-  closed: { spaceId: string; url: string; title: string }[] = []
+  closed: { spaceId: string; identity: string; url: string; title: string }[] = []
   content = { x: 240, y: 84, width: 800, height: 600 }
   overlay = false
   fullscreen = false
-  sessionsBySpace = new Map<string, Session>()
+  sessions = new Map<string, Session>() // by identity (account id / incognito / guest)
   downloads = new Map<string, DownloadInfo>()
   pendingPerms = new Map<number, (ok: boolean) => void>()
   permMemory: Record<string, boolean>
   permSeq = 1
   saveTimer: NodeJS.Timeout | null = null
+  googleTimers = new Map<string, NodeJS.Timeout>()
 
   constructor() {
     this.settings = store.loadSettings()
@@ -86,18 +97,32 @@ export class Browser {
     })
     this.restore()
     this.registerIpc()
+    setTimeout(() => { for (const a of this.accounts) this.refreshGoogle(a.id) }, 4000)
   }
 
-  // ---------- sessions (one per Space) ----------
-  sessionFor(spaceId: string): Session {
-    let s = this.sessionsBySpace.get(spaceId)
+  // ---------- sessions (one per account; Incognito and Guest live in memory only) ----------
+  identityExists(id: string): boolean {
+    return isPrivate(id) || this.accounts.some((a) => a.id === id)
+  }
+
+  defaultIdentity(spaceId: string): string {
+    const want = this.spaces.find((s) => s.id === spaceId)?.account
+    return want && this.accounts.some((a) => a.id === want) ? want : this.accounts[0]?.id ?? 'main'
+  }
+
+  wantsVpn(identity: string): boolean {
+    return isPrivate(identity) ? this.privateVpn : !!this.accounts.find((a) => a.id === identity)?.vpn
+  }
+
+  sessionFor(identity: string): Session {
+    let s = this.sessions.get(identity)
     if (s) return s
-    s = session.fromPartition('persist:space-' + spaceId)
+    const acct = this.accounts.find((a) => a.id === identity)
+    s = session.fromPartition(isPrivate(identity) ? 'abyss-' + identity : acct?.partition ?? 'persist:space-main')
     s.setUserAgent(CHROME_UA)
     adblock.attachSession(s)
     control.applyNet(s)
-    const sp = this.spaces.find((x) => x.id === spaceId)
-    vpn.routeSession(s, !!sp?.vpn)
+    vpn.routeSession(s, this.wantsVpn(identity))
     s.setPermissionRequestHandler((wc, permission, cb, details) => this.askPermission(wc, permission, cb, details.requestingUrl))
     s.setPermissionCheckHandler((_wc, permission, origin) => {
       if (ALWAYS.has(permission)) return true
@@ -108,7 +133,7 @@ export class Browser {
       const len = d.responseHeaders?.['content-length']?.[0] ?? d.responseHeaders?.['Content-Length']?.[0]
       if (len) control.countBytes(+len || 0)
     })
-    this.sessionsBySpace.set(spaceId, s)
+    this.sessions.set(identity, s)
     return s
   }
 
@@ -123,9 +148,10 @@ export class Browser {
     changed: (t: Tab) => this.pushTab(t)
   }
 
-  newTab(url = NEWTAB, opts: { background?: boolean; spaceId?: string; after?: Tab; title?: string } = {}): Tab {
+  newTab(url = NEWTAB, opts: { background?: boolean; spaceId?: string; after?: Tab; title?: string; identity?: string } = {}): Tab {
     const spaceId = opts.spaceId ?? this.activeSpace
-    const tab = new Tab(spaceId, url, this.sessionFor(spaceId), this.hooks, opts.title)
+    const identity = opts.identity && this.identityExists(opts.identity) ? opts.identity : this.defaultIdentity(spaceId)
+    const tab = new Tab(spaceId, identity, url, this.sessionFor(identity), this.hooks, opts.title)
     const idx = opts.after ? this.tabs.indexOf(opts.after) + 1 : this.tabs.length
     this.tabs.splice(idx > 0 ? idx : this.tabs.length, 0, tab)
     if (!isInternal(url) && !opts.background) tab.ensureView()
@@ -164,12 +190,13 @@ export class Browser {
     const i = this.tabs.findIndex((t) => t.id === id)
     if (i < 0) return
     const tab = this.tabs[i]
-    if (!isInternal(tab.url)) this.closed.push({ spaceId: tab.spaceId, url: tab.url, title: tab.title })
+    if (!isInternal(tab.url) && !isPrivate(tab.identity)) this.closed.push({ spaceId: tab.spaceId, identity: tab.identity, url: tab.url, title: tab.title })
     if (this.closed.length > 25) this.closed.shift()
     const wasActive = this.active === tab
     if (tab.view) this.win.contentView.removeChildView(tab.view)
     tab.destroyView()
     this.tabs.splice(i, 1)
+    if (isPrivate(tab.identity) && !this.tabs.some((t) => t.identity === tab.identity)) this.wipePrivate(tab.identity)
     if (wasActive) {
       const same = this.tabs.filter((t) => t.spaceId === tab.spaceId)
       const next = same.sort((a, b) => b.lastActive - a.lastActive)[0]
@@ -181,7 +208,32 @@ export class Browser {
 
   reopenClosed(): void {
     const c = this.closed.pop()
-    if (c) this.newTab(c.url, { spaceId: this.spaces.some((s) => s.id === c.spaceId) ? c.spaceId : this.activeSpace, title: c.title })
+    if (c) this.newTab(c.url, { spaceId: this.spaces.some((s) => s.id === c.spaceId) ? c.spaceId : this.activeSpace, title: c.title, identity: c.identity })
+  }
+
+  // Ask Google who is signed in to this account's cookie jar (debounced) and show it on the account.
+  refreshGoogle(id: string, delay = 0): void {
+    const acct = this.accounts.find((a) => a.id === id)
+    if (!acct) return
+    clearTimeout(this.googleTimers.get(id))
+    this.googleTimers.set(id, setTimeout(async () => {
+      const info = await google.whoIsSignedIn(this.sessionFor(id))
+      const before = JSON.stringify(acct.google ?? null)
+      if (before === JSON.stringify(info)) return
+      const autoName = /^(Google account|Account \d+|Main)$/.test(acct.name) || (acct.google && acct.name === acct.google.name)
+      acct.google = info ?? undefined
+      if (info && autoName) acct.name = info.name
+      this.pushState(); this.save()
+    }, delay))
+  }
+
+  // Last Incognito/Guest tab closed → forget everything that session saw.
+  wipePrivate(identity: string): void {
+    const s = this.sessions.get(identity)
+    if (!s) return
+    s.clearStorageData().catch(() => {})
+    s.clearCache().catch(() => {})
+    s.clearAuthCache().catch(() => {})
   }
 
   cycle(dir: 1 | -1): void {
@@ -197,7 +249,7 @@ export class Browser {
       if (disposition === 'new-window' && /width|height|popup/.test(features)) {
         return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, backgroundColor: '#ffffff' } }
       }
-      this.newTab(url, { background: disposition === 'background-tab', after: tab, spaceId: tab.spaceId })
+      this.newTab(url, { background: disposition === 'background-tab', after: tab, spaceId: tab.spaceId, identity: tab.identity })
       return { action: 'deny' }
     })
     wc.on('did-start-loading', () => { tab.loading = true; this.pushTab(tab) })
@@ -207,14 +259,15 @@ export class Browser {
     })
     wc.on('did-navigate', (_e, url) => {
       tab.url = url
-      store.addVisit(url, wc.getTitle())
+      if (!isPrivate(tab.identity)) store.addVisit(url, wc.getTitle())
+      if (!isPrivate(tab.identity) && /^https:\/\/([a-z]+\.)*(google\.[a-z.]+|youtube\.com)\//i.test(url)) this.refreshGoogle(tab.identity, 1500)
       this.pushTab(tab)
       this.save()
     })
     wc.on('did-navigate-in-page', (_e, url, isMain) => { if (isMain) { tab.url = url; this.pushTab(tab) } })
     wc.on('page-title-updated', (_e, title) => {
       tab.title = title
-      store.setTitle(tab.url, title)
+      if (!isPrivate(tab.identity)) store.setTitle(tab.url, title)
       this.pushTab(tab)
     })
     wc.on('page-favicon-updated', (_e, icons) => { tab.favicon = icons[0]; this.pushTab(tab); this.save() })
@@ -309,7 +362,8 @@ export class Browser {
     const k = input.key.toLowerCase()
     const t = this.active
     const ui = (cmd: string) => { this.ui.webContents.focus(); this.send('command', cmd) }
-    if (c && !input.shift && k === 't') { this.newTab(); ui('focus-address'); return true }
+    if (c && !input.shift && k === 't') { this.newTab(NEWTAB, { identity: t && isPrivate(t.identity) ? t.identity : undefined }); ui('focus-address'); return true }
+    if (c && input.shift && k === 'n') { this.newTab(NEWTAB, { identity: 'incognito' }); ui('focus-address'); return true }
     if (c && input.shift && k === 't') { this.reopenClosed(); return true }
     if (c && k === 'w') { if (t) this.close(t.id); return true }
     if (c && k === 'tab') { this.cycle(input.shift ? -1 : 1); return true }
@@ -346,8 +400,10 @@ export class Browser {
     const items: Electron.MenuItemConstructorOptions[] = []
     if (p.linkURL) {
       items.push(
-        { label: 'Open link in new tab', click: () => this.newTab(p.linkURL, { background: true, after: tab }) },
-        ...this.spaces.filter((s) => s.id !== tab.spaceId).map((s) => ({ label: `Open link in Space “${s.name}”`, click: () => this.newTab(p.linkURL, { background: true, spaceId: s.id }) })),
+        { label: 'Open link in new tab', click: () => this.newTab(p.linkURL, { background: true, after: tab, identity: tab.identity }) },
+        { label: 'Open link in Incognito tab', click: () => this.newTab(p.linkURL, { after: tab, identity: 'incognito' }) },
+        ...this.accounts.filter((a) => a.id !== tab.identity).map((a) => ({ label: `Open link as “${a.name}”`, click: () => this.newTab(p.linkURL, { background: true, after: tab, identity: a.id }) })),
+        ...this.spaces.filter((s) => s.id !== tab.spaceId).map((s) => ({ label: `Open link in Space “${s.name}”`, click: () => this.newTab(p.linkURL, { background: true, spaceId: s.id, identity: tab.identity }) })),
         { label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) },
         { type: 'separator' }
       )
@@ -483,12 +539,26 @@ export class Browser {
   // ---------- persistence ----------
   restore(): void {
     const s = store.readJson<SavedSession | null>('session.json', null)
-    this.spaces = s?.spaces?.length ? s.spaces : [{ id: 'main', name: 'Main', color: '#22d3ee', vpn: false }]
+    this.spaces = s?.spaces?.length ? s.spaces : [{ id: 'main', name: 'Main', color: '#22d3ee' }]
+    this.privateVpn = !!s?.privateVpn
+    if (s?.accounts?.length) this.accounts = s.accounts
+    else {
+      // 0.2 → 0.3: logins lived in Spaces. Each Space's cookie jar becomes an account, nothing is lost.
+      this.accounts = this.spaces.map((sp, i) => ({
+        id: sp.id,
+        name: sp.id === 'main' ? 'Main' : sp.name,
+        color: sp.color || COLORS[i % COLORS.length],
+        vpn: !!sp.vpn,
+        partition: 'persist:space-' + sp.id
+      }))
+      for (const sp of this.spaces) { sp.account = sp.id; delete sp.vpn }
+    }
     this.activeSpace = this.spaces.some((x) => x.id === s?.activeSpace) ? s!.activeSpace : this.spaces[0].id
     let active: Tab | null = null
     for (const t of s?.tabs ?? []) {
       if (!this.spaces.some((x) => x.id === t.spaceId)) continue
-      const tab = new Tab(t.spaceId, t.url, this.sessionFor(t.spaceId), this.hooks, t.title)
+      const identity = t.identity && this.identityExists(t.identity) && !isPrivate(t.identity) ? t.identity : this.defaultIdentity(t.spaceId)
+      const tab = new Tab(t.spaceId, identity, t.url, this.sessionFor(identity), this.hooks, t.title)
       tab.pinned = t.pinned
       tab.favicon = t.favicon
       this.tabs.push(tab)
@@ -509,7 +579,10 @@ export class Browser {
     const data: SavedSession = {
       spaces: this.spaces,
       activeSpace: this.activeSpace,
-      tabs: this.tabs.map((t) => ({ spaceId: t.spaceId, url: t.url, title: t.title, pinned: t.pinned, favicon: t.favicon, active: actives.has(t.id) }))
+      accounts: this.accounts,
+      privateVpn: this.privateVpn,
+      // Incognito and Guest tabs are never written to disk.
+      tabs: this.tabs.filter((t) => !isPrivate(t.identity)).map((t) => ({ spaceId: t.spaceId, identity: t.identity, url: t.url, title: t.title, pinned: t.pinned, favicon: t.favicon, active: actives.has(t.id) }))
     }
     store.writeJson('session.json', data)
   }
@@ -529,6 +602,8 @@ export class Browser {
       activeId: this.active?.id ?? null,
       spaces: this.spaces,
       activeSpace: this.activeSpace,
+      accounts: this.accounts,
+      privateVpn: this.privateVpn,
       fullscreen: this.fullscreen
     }
   }
@@ -544,7 +619,7 @@ export class Browser {
 
   // ---------- API exposed to the UI ----------
   api = {
-    newTab: (url?: string) => { this.newTab(url ? this.resolveInput(url) : NEWTAB) },
+    newTab: (url?: string, identity?: string) => { this.newTab(url ? this.resolveInput(url) : NEWTAB, { identity }) },
     navigate: (text: string) => {
       const t = this.active ?? this.newTab()
       t.navigate(this.resolveInput(text))
@@ -587,10 +662,75 @@ export class Browser {
     },
     moveTabToSpace: (id: number, spaceId: string) => {
       const t = this.tabs.find((x) => x.id === id)
-      if (!t || t.spaceId === spaceId) return
-      // Different Space = different cookie jar: reopen there.
-      this.close(id)
-      this.newTab(t.url, { spaceId, background: true, title: t.title })
+      if (!t || t.spaceId === spaceId || !this.spaces.some((s) => s.id === spaceId)) return
+      const wasActive = this.active === t
+      t.spaceId = spaceId // logins belong to the account, so the tab moves as it is
+      if (wasActive) {
+        const next = this.tabs.filter((x) => x.spaceId === this.activeSpace).sort((a, b) => b.lastActive - a.lastActive)[0]
+        if (next) this.activate(next.id)
+        else this.newTab(NEWTAB)
+      }
+      this.pushState(); this.save()
+    },
+    openAs: (id: number, identity: string) => {
+      const t = this.tabs.find((x) => x.id === id)
+      if (!t || !this.identityExists(identity)) return
+      this.newTab(isInternal(t.url) ? NEWTAB : t.url, { after: t, spaceId: t.spaceId, identity })
+    },
+    // accounts
+    addAccount: (name: string, color?: string) => {
+      const id = 'a' + Math.random().toString(36).slice(2, 8)
+      const acct: Account = { id, name: name.trim() || 'Account ' + (this.accounts.length + 1), color: color || COLORS[this.accounts.length % COLORS.length], vpn: false, partition: 'persist:acct-' + id }
+      this.accounts.push(acct)
+      this.newTab(NEWTAB, { identity: id })
+      return acct
+    },
+    updateAccount: async (id: string, patch: Partial<Account>) => {
+      const a = this.accounts.find((x) => x.id === id)
+      if (!a) return
+      Object.assign(a, patch, { id, partition: a.partition })
+      if ('vpn' in patch) await vpn.routeSession(this.sessionFor(id), !!a.vpn)
+      for (const t of this.tabs.filter((t) => t.identity === id)) this.pushTab(t)
+      this.pushState(); this.save()
+    },
+    removeAccount: async (id: string) => {
+      if (this.accounts.length < 2) return
+      const a = this.accounts.find((x) => x.id === id)
+      if (!a) return
+      for (const t of this.tabs.filter((t) => t.identity === id)) this.close(t.id)
+      const s = this.sessionFor(id)
+      await s.clearStorageData().catch(() => {})
+      await s.clearCache().catch(() => {})
+      this.accounts = this.accounts.filter((x) => x.id !== id)
+      this.sessions.delete(id)
+      for (const sp of this.spaces) if (sp.account === id) sp.account = this.accounts[0].id
+      this.pushState(); this.save()
+    },
+    addGoogleAccount: () => {
+      const id = 'a' + Math.random().toString(36).slice(2, 8)
+      this.accounts.push({ id, name: 'Google account', color: COLORS[this.accounts.length % COLORS.length], vpn: false, partition: 'persist:acct-' + id })
+      this.newTab(google.SIGN_IN_URL, { identity: id })
+      return id
+    },
+    googleSignIn: (id: string) => { if (this.accounts.some((a) => a.id === id)) this.newTab(google.SIGN_IN_URL, { identity: id }) },
+    googleSignOut: async (id: string) => {
+      const acct = this.accounts.find((a) => a.id === id)
+      if (!acct) return
+      await google.signOut(this.sessionFor(id))
+      acct.google = undefined
+      for (const t of this.tabs.filter((t) => t.identity === id && /google\.|youtube\.com/.test(t.url))) t.wc?.reload()
+      this.pushState(); this.save()
+    },
+    clearAccountData: async (id: string) => {
+      await this.sessionFor(id).clearStorageData()
+      await this.sessionFor(id).clearCache()
+      const acct = this.accounts.find((a) => a.id === id)
+      if (acct?.google) { acct.google = undefined; this.pushState(); this.save() }
+    },
+    setPrivateVpn: async (on: boolean) => {
+      this.privateVpn = on
+      for (const id of ['incognito', 'guest']) if (this.sessions.has(id)) await vpn.routeSession(this.sessions.get(id)!, on)
+      this.pushState(); this.save()
     },
     zoom: (dir: number) => { if (this.active) this.zoom(this.active, dir) },
     setContentBounds: (b: { x: number; y: number; width: number; height: number }) => {
@@ -630,7 +770,7 @@ export class Browser {
     totals: () => ({ blocked: store.stat('blocked') }),
     // spaces
     addSpace: (name: string, color: string) => {
-      const sp: Space = { id: Math.random().toString(36).slice(2, 8), name, color, vpn: false }
+      const sp: Space = { id: Math.random().toString(36).slice(2, 8), name, color, account: this.defaultIdentity(this.activeSpace) }
       this.spaces.push(sp)
       this.activeSpace = sp.id
       this.newTab(NEWTAB, { spaceId: sp.id })
@@ -640,7 +780,6 @@ export class Browser {
       const sp = this.spaces.find((s) => s.id === id)
       if (!sp) return
       Object.assign(sp, patch, { id })
-      if ('vpn' in patch) await vpn.routeSession(this.sessionFor(id), !!sp.vpn)
       this.pushState(); this.save()
     },
     removeSpace: (id: string) => {
@@ -658,10 +797,7 @@ export class Browser {
       if (t) this.activate(t.id)
       else this.newTab(NEWTAB, { spaceId: id })
     },
-    clearSpaceData: async (id: string) => {
-      await this.sessionFor(id).clearStorageData()
-      await this.sessionFor(id).clearCache()
-    },
+
     // settings
     setSettings: (patch: Partial<Settings>) => {
       const prev = this.settings
@@ -700,6 +836,10 @@ export class Browser {
     },
     popOut: () => { if (this.active) this.popOutVideo(this.active) },
     init: () => { this.pushAll(); return true },
+    importSources: () => importer.sources(),
+    importRun: (id: string, what: { bookmarks: boolean; history: boolean }) => importer.importFrom(id, what),
+    defaultState: async () => ({ packaged: app.isPackaged, isDefault: await defaultBrowser.isDefault() }),
+    makeDefault: () => defaultBrowser.makeDefault(),
     updState: () => updater.updateState(),
     updCheck: () => updater.check(),
     updDownload: () => updater.download(),
@@ -715,7 +855,7 @@ export class Browser {
     spacesMenu: () => {
       Menu.buildFromTemplate([
         ...this.spaces.map((s) => ({
-          label: s.name + (s.vpn ? '  · VPN' : ''),
+          label: s.name,
           type: 'radio' as const,
           checked: s.id === this.activeSpace,
           click: () => this.api.switchSpace(s.id)
@@ -743,6 +883,15 @@ export class Browser {
         { label: 'Sleep now', enabled: !!t.wc && t !== this.active, click: () => this.api.sleepTab(id) },
         { label: 'Copy address', click: () => clipboard.writeText(t.url) },
         {
+          label: 'Open as',
+          submenu: [
+            ...this.accounts.filter((a) => a.id !== t.identity).map((a) => ({ label: a.name, click: () => this.api.openAs(id, a.id) })),
+            { type: 'separator' as const },
+            { label: 'Incognito', enabled: t.identity !== 'incognito', click: () => this.api.openAs(id, 'incognito') },
+            { label: 'Guest', enabled: t.identity !== 'guest', click: () => this.api.openAs(id, 'guest') }
+          ]
+        },
+        {
           label: 'Move to Space',
           submenu: this.spaces.filter((s) => s.id !== t.spaceId).map((s) => ({ label: s.name, click: () => this.api.moveTabToSpace(id, s.id) })),
           enabled: this.spaces.length > 1
@@ -762,8 +911,10 @@ export class Browser {
       Menu.buildFromTemplate([
         { label: 'Rename…', click: () => this.send('command', 'rename-space:' + id) },
         { label: 'Colour', submenu: colors.map(([n, c]) => ({ label: n, type: 'radio', checked: sp.color === c, click: () => this.api.updateSpace(id, { color: c }) })) },
-        { label: 'Route through VPN', type: 'checkbox', checked: sp.vpn, click: () => this.api.updateSpace(id, { vpn: !sp.vpn }) },
-        { label: 'Clear cookies & site data', click: () => this.api.clearSpaceData(id) },
+        {
+          label: 'New tabs open as',
+          submenu: this.accounts.map((a) => ({ label: a.name, type: 'radio' as const, checked: this.defaultIdentity(id) === a.id, click: () => this.api.updateSpace(id, { account: a.id }) }))
+        },
         { type: 'separator' },
         { label: 'Delete Space', enabled: this.spaces.length > 1, click: () => this.api.removeSpace(id) }
       ]).popup()

@@ -3,6 +3,7 @@
 export interface TabInfo {
   id: number
   spaceId: string
+  identity: string // account id, or 'incognito' / 'guest'
   url: string
   title: string
   favicon?: string
@@ -21,8 +22,22 @@ export interface Space {
   id: string
   name: string
   color: string
-  vpn: boolean // route this Space through the VPN
+  account?: string // default account for new tabs in this Space
+  vpn?: boolean // legacy (VPN moved to accounts)
 }
+
+// An account = its own logins, cookies and site data (like a Chrome profile, tabs can mix).
+export interface Account {
+  id: string
+  name: string
+  color: string
+  vpn: boolean // route this account through the VPN
+  partition: string
+  google?: { email: string; name: string; photo?: string } // who is signed in to Google here
+}
+
+export const PRIVATE_IDS = ['incognito', 'guest'] as const
+export const isPrivate = (identity: string) => identity === 'incognito' || identity === 'guest'
 
 export interface ProcStat {
   tabId: number | null
@@ -112,5 +127,7 @@ export interface BrowserState {
   activeId: number | null
   spaces: Space[]
   activeSpace: string
+  accounts: Account[]
+  privateVpn: boolean
   fullscreen: boolean
 }

@@ -21,7 +21,7 @@ import type { UpdateState } from './panels/SettingsPanel'
 export type PanelId = 'control' | 'shields' | 'vpn' | 'downloads' | 'history' | 'settings' | 'ai' | null
 
 export default function App() {
-  const [state, setState] = useState<BrowserState>({ tabs: [], activeId: null, spaces: [], activeSpace: 'main', fullscreen: false })
+  const [state, setState] = useState<BrowserState>({ tabs: [], activeId: null, spaces: [], activeSpace: 'main', accounts: [], privateVpn: false, fullscreen: false })
   const [settings, setSettings] = useState<Settings | null>(null)
   const [stats, setStats] = useState<Stats | null>(null)
   const [vpn, setVpn] = useState<VpnState>({ provider: 'none', linked: false, status: 'off' })
@@ -109,8 +109,8 @@ export default function App() {
   if (!settings) return <div className="boot" />
 
   return (
-    <div className={'app ' + settings.tabLayout + (settings.sidebarCollapsed ? ' collapsed' : '') + (state.fullscreen ? ' fs' : '')}>
-      {settings.tabLayout === 'top' && <TabStrip state={state} renameSpace={renameSpace} onRenamed={() => setRenameSpace(null)} />}
+    <div className={'app ' + settings.tabLayout + (active && (active.identity === 'incognito' || active.identity === 'guest') ? ' private ' + active.identity : '') + (settings.sidebarCollapsed ? ' collapsed' : '') + (state.fullscreen ? ' fs' : '')}>
+      {settings.tabLayout === 'top' && <TabStrip state={state} renameSpace={renameSpace} onRenamed={() => setRenameSpace(null)} holdOverlay={holdOverlay} onManage={() => setPanel('settings')} />}
       {settings.tabLayout === 'side' && <Sidebar
         state={state}
         collapsed={settings.sidebarCollapsed}
@@ -132,6 +132,7 @@ export default function App() {
           togglePanel={togglePanel}
           holdOverlay={holdOverlay}
           openPalette={() => setPalette(true)}
+          state={state}
           update={update}
         />
         {find && <FindBar onClose={() => { setFind(false); call('stopFind') }} />}
@@ -157,7 +158,7 @@ export default function App() {
               {panel === 'vpn' && <VpnPanel vpn={vpn} state={state} />}
               {panel === 'downloads' && <DownloadsPanel downloads={downloads} />}
               {panel === 'history' && <HistoryPanel />}
-              {panel === 'settings' && <SettingsPanel settings={settings} update={update} />}
+              {panel === 'settings' && <SettingsPanel settings={settings} update={update} state={state} />}
               {panel === 'ai' && <AiPanel msgs={aiMsgs} setMsgs={setAiMsgs} attach={aiAttach} setAttach={setAiAttach} />}
               <button className="panel-close" title="Close panel" onClick={() => setPanel(null)}>✕</button>
             </aside>

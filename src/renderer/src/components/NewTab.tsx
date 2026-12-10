@@ -105,7 +105,10 @@ function Welcome({ settings }: { settings: Settings }) {
           </button>
         ))}
       </div>
-      <button className="btn primary" onClick={() => { sfx.on(); call('setSettings', { welcomed: true }) }}>Got it</button>
+      <div className="welcome-actions">
+        <button className="btn primary" onClick={() => { sfx.on(); call('setSettings', { welcomed: true }) }}>Got it</button>
+        <span className="muted small">Moving from Chrome? Settings → <b>Import</b> brings your bookmarks and history.</span>
+      </div>
     </div>
   )
 }

@@ -3,6 +3,8 @@ import { call, on, displayUrl, hostOf, isInternal, type DownloadInfo, type Setti
 import type { PanelId } from '../App'
 import { Icon } from './Icon'
 import MainMenu from './MainMenu'
+import AccountMenu, { Avatar } from './AccountMenu'
+import type { BrowserState } from '../api'
 
 interface Props {
   tab: TabInfo | null
@@ -16,19 +18,21 @@ interface Props {
   holdOverlay: (on: boolean) => void
   openPalette: () => void
   update: { state: string; version?: string; percent?: number } | null
+  state: BrowserState
 }
 
 const gb = (mb: number) => (mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB')
 
-export default function Toolbar({ tab, addressRef, settings, vpn, stats, panel, downloads, togglePanel, holdOverlay, openPalette, update }: Props) {
+export default function Toolbar({ tab, addressRef, settings, vpn, stats, panel, downloads, togglePanel, holdOverlay, openPalette, update, state }: Props) {
   const [text, setText] = useState('')
   const [focused, setFocused] = useState(false)
   const [sugs, setSugs] = useState<Suggestion[]>([])
   const [sel, setSel] = useState(-1)
   const [starred, setStarred] = useState(false)
   const [menu, setMenu] = useState(false)
+  const [acctMenu, setAcctMenu] = useState(false)
   const dropOpen = focused && sugs.length > 0
-  const layer = dropOpen || menu
+  const layer = dropOpen || menu || acctMenu
   const held = useRef(false)
 
   useEffect(() => {
@@ -84,6 +88,9 @@ export default function Toolbar({ tab, addressRef, settings, vpn, stats, panel, 
       </div>
 
       <div className={'omnibox nodrag' + (focused ? ' focused' : '') + (tab?.loading ? ' loading' : '')}>
+        {tab && (tab.identity === 'incognito' || tab.identity === 'guest') && (
+          <span className={'omni-private ' + tab.identity}><Icon name={tab.identity === 'incognito' ? 'mask' : 'user'} size={13} />{tab.identity === 'incognito' ? 'Incognito' : 'Guest'}</span>
+        )}
         <span className={'omni-ico' + (secure ? ' secure' : web ? ' insecure' : '')} title={secure ? 'Connection is secure' : web ? 'Connection is not secure' : ''}>
           <Icon name={!web ? 'search' : secure ? 'lock' : 'warn'} size={14} />
         </span>
@@ -165,6 +172,12 @@ export default function Toolbar({ tab, addressRef, settings, vpn, stats, panel, 
             {dlActive.length > 0 && <svg className="ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" pathLength="100" strokeDasharray={`${dlPct * 100} 100`} /></svg>}
           </button>
         )}
+        <div className="menu-anchor">
+          <button className={'tool acct-btn' + (acctMenu ? ' open' : '')} title={'Account: ' + (tab?.identity === 'incognito' ? 'Incognito' : tab?.identity === 'guest' ? 'Guest' : state.accounts.find((a) => a.id === tab?.identity)?.name ?? '')} onClick={() => setAcctMenu((m) => !m)}>
+            {tab && <Avatar identity={tab.identity} state={state} size={22} />}
+          </button>
+          {acctMenu && <AccountMenu state={state} current={tab?.identity ?? ''} align="right" onClose={() => setAcctMenu(false)} onManage={() => togglePanel('settings')} />}
+        </div>
         <div className="menu-anchor">
           <button className={'tool' + (menu ? ' open' : '')} title="Menu" onClick={() => setMenu((m) => !m)}>
             <Icon name="dots" />

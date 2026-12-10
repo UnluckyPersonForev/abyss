@@ -1,7 +1,7 @@
 {
   "name": "abyss-browser",
   "productName": "Abyss",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Abyss — a fast, private, gamer-styled browser",
   "main": "out/main/index.js",
   "author": "Oleksii",
@@ -87,7 +87,8 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Abyss",
       "runAfterFinish": true,
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh"
     },
     "publish": [
       {

@@ -30,6 +30,7 @@ export class Tab {
 
   constructor(
     public spaceId: string,
+    public identity: string,
     url: string,
     private session: Session,
     private hooks: TabHooks,
@@ -120,6 +121,7 @@ export class Tab {
     return {
       id: this.id,
       spaceId: this.spaceId,
+      identity: this.identity,
       url: this.url,
       title: this.title,
       favicon: this.favicon,

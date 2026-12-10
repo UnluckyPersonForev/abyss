@@ -95,16 +95,21 @@ export default function VpnPanel({ vpn, state }: { vpn: VpnState; state: Browser
         </div>
       )}
 
-      <h3>Spaces through the VPN</h3>
-      <p className="muted">Each Space has its own cookies and logins. Spaces that are on go through the tunnel; if the tunnel drops they stop loading instead of leaking.</p>
+      <h3>Accounts through the VPN</h3>
+      <p className="muted">Tabs of the accounts that are on go through the tunnel. If the tunnel drops, those tabs stop loading instead of leaking your IP.</p>
       <ul className="vpn-spaces">
-        {state.spaces.map((s) => (
-          <li key={s.id}>
-            <span className="space-dot" style={{ background: s.color }}>{s.name[0]?.toUpperCase()}</span>
-            <span>{s.name}</span>
-            <Toggle on={s.vpn} onChange={(v) => call('updateSpace', s.id, { vpn: v })} />
+        {state.accounts.map((a) => (
+          <li key={a.id}>
+            <span className="space-dot" style={{ background: a.color }}>{a.name[0]?.toUpperCase()}</span>
+            <span>{a.name}</span>
+            <Toggle on={a.vpn} onChange={(v) => call('updateAccount', a.id, { vpn: v })} />
           </li>
         ))}
+        <li>
+          <span className="space-dot" style={{ background: 'var(--muted)' }}>?</span>
+          <span>Incognito &amp; Guest</span>
+          <Toggle on={state.privateVpn} onChange={(v) => call('setPrivateVpn', v)} />
+        </li>
       </ul>
       <button className="btn subtle" onClick={() => run(() => call('vpnUnlink'))}>Remove VPN key from this browser</button>
     </div>

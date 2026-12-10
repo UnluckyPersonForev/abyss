@@ -1,4 +1,6 @@
 import { app, protocol } from 'electron'
+import { existsSync } from 'fs'
+import { pathToFileURL } from 'url'
 import { Browser } from './browser'
 import { openDb } from './store'
 import { initAdblock } from './adblock'
@@ -18,11 +20,19 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'abyss', privileges: { standard:
 
 let browser: Browser | null = null
 
+// What Windows hands us when Abyss is the default browser: a URL or a local file path.
+function urlFromArgs(argv: string[]): string | undefined {
+  for (const a of argv.slice(1)) {
+    if (/^https?:\/\//i.test(a)) return a
+    if (/\.(html?|xhtml|svg|pdf)$/i.test(a) && existsSync(a)) return pathToFileURL(a).href
+  }
+}
+
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', (_e, argv) => {
     if (!browser) return
-    const url = argv.find((a) => /^https?:\/\//i.test(a))
+    const url = urlFromArgs(argv)
     if (url) browser.newTab(url)
     if (browser.win.isMinimized()) browser.win.restore()
     browser.win.focus()
@@ -36,14 +46,14 @@ else {
       {
         tabs: () => b.tabs,
         activeTab: () => b.active,
-        sessions: () => [...b.sessionsBySpace.values()],
+        sessions: () => [...b.sessions.values()],
         uiPid: () => b.ui.webContents.getOSProcessId(),
         sleepTab: (t, mem) => b.sleepTab(t, mem)
       },
       b.settings.limits,
       (s) => b.send('stats', s)
     )
-    for (const s of b.sessionsBySpace.values()) applyNet(s)
+    for (const s of b.sessions.values()) applyNet(s)
     initVpn((s) => b.send('vpn', s))
     initUpdater((s) => b.send('update', s))
     initAdblock(b.settings.allowlist, (wcId, n) => {
@@ -52,7 +62,7 @@ else {
     }).then(() => {
       if (!b.settings.adblock) import('./adblock').then((m) => m.setEnabled(false))
     })
-    const url = process.argv.slice(1).find((a) => /^https?:\/\//i.test(a))
+    const url = urlFromArgs(process.argv)
     if (url) b.newTab(url)
   })
 

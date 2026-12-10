@@ -37,6 +37,16 @@ export function addVisit(url: string, title: string): void {
     title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE title END`).run(url, title, Date.now())
 }
 
+export function addImported(url: string, title: string, visits: number, last: number): void {
+  db.prepare(`INSERT INTO history(url, title, visits, last) VALUES(?, ?, ?, ?)
+    ON CONFLICT(url) DO UPDATE SET visits = MAX(visits, excluded.visits), last = MAX(last, excluded.last),
+    title = CASE WHEN title = '' OR title IS NULL THEN excluded.title ELSE title END`).run(url, title, visits, last)
+}
+
+export function addImportedBookmark(url: string, title: string): boolean {
+  return db.prepare('INSERT OR IGNORE INTO bookmarks(url, title, added) VALUES(?, ?, ?)').run(url, title, Date.now()).changes > 0
+}
+
 export function setTitle(url: string, title: string): void {
   if (skipHistory(url) || !title) return
   db.prepare('UPDATE history SET title = ? WHERE url = ?').run(title, url)

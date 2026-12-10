@@ -497,3 +497,67 @@ input[type=range] { flex: 1; accent-color: var(--accent); }
 .pill.update .ico, .pill.update b { color: var(--ok); }
 .pill.update.ready { background: color-mix(in srgb, var(--ok) 15%, var(--bg-2)); animation: updglow 1.4s infinite alternate; }
 @keyframes updglow { to { box-shadow: 0 0 14px color-mix(in srgb, var(--ok) 55%, transparent); } }
+
+/* ---------- accounts, incognito, guest ---------- */
+.avatar { display: inline-grid; place-items: center; flex: none; border-radius: 50%; color: #050810; font-weight: 700; line-height: 1; }
+.avatar.private { background: #2b2140; color: #d8c8ff; }
+.avatar.guest { background: var(--line); color: var(--text); }
+.acct-btn { padding: 0 4px; }
+.strip-new-wrap { position: relative; align-self: center; display: flex; margin-left: 4px; border-radius: 9px; }
+.strip-new-wrap:hover { background: var(--panel); }
+.strip-new { margin: 0 !important; }
+.strip-more { width: 20px; height: 30px; display: grid; place-items: center; border-radius: 0 8px 8px 0; color: var(--muted); }
+.strip-more:hover, .strip-more.open { color: var(--text); background: var(--panel-2); }
+.acct-menu { width: 330px; }
+.acct-menu.left { left: 0; right: auto; top: 36px; }
+.acct-menu .mm-item small { font-size: 11px; }
+.mm-title { padding: 6px 10px 4px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.mm-tag { font: 600 10px var(--mono); color: var(--ok); }
+.mm-item .ico:last-child { color: var(--accent); }
+.mm-input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border-radius: 7px; background: var(--bg-2); border: 1px solid var(--accent); outline: none; user-select: text; }
+.small-btn { padding: 4px 10px; }
+.ttab .avatar { margin-right: -2px; }
+.ttab.private.incognito { background: color-mix(in srgb, #2b2140 70%, transparent); color: #d8c8ff; }
+.ttab.private.incognito.active { background: #2b2140; }
+.ttab.private.guest { box-shadow: inset 0 -2px 0 var(--muted); }
+.ttab.active:not(.private)::after { background: var(--acct, var(--grad)); }
+.app.private.incognito .toolbar { background: color-mix(in srgb, #2b2140 85%, var(--panel)); }
+.omni-private { display: flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; margin-left: -6px; border-radius: 11px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.omni-private.incognito { background: #2b2140; color: #d8c8ff; }
+.omni-private.guest { background: var(--line); color: var(--text); }
+
+/* ---------- settings: accounts / import ---------- */
+.acct-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.acct-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.acct-name { text-align: left; font-weight: 600; }
+.acct-name:hover { color: var(--accent); }
+.acct-colors { display: flex; gap: 4px; }
+.acct-colors button { width: 14px; height: 14px; border-radius: 50%; border: 2px solid transparent; }
+.acct-colors button.on { border-color: var(--text); }
+.acct-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.link.danger { color: var(--bad); }
+.acct-add { display: flex; gap: 6px; margin: 10px 0 6px; }
+.acct-add .mm-input { border-color: var(--line); }
+.acct-add .mm-input:focus { border-color: var(--accent); }
+.imp-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.imp-row .ok, p.ok { color: var(--ok); }
+.import > p { margin-top: 8px !important; }
+.welcome-actions { display: flex; align-items: center; gap: 14px; }
+
+.mm-item .avatar { flex: none; }
+.avatar.photo { border-radius: 50%; object-fit: cover; }
+.acct-label { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.acct-label small { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-menu .mm-item { height: auto; min-height: 36px; padding-top: 4px; padding-bottom: 4px; }
+.acct-menu .mm-item > span { flex: 1; }
+.acct-menu .mm-item > span small { display: block; line-height: 1.2; }
+.mm-item.google span { font-weight: 600; }
+.g-logo { flex: none; }
+.g-btn { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; padding: 5px 12px 5px 8px; border-radius: 16px; background: #fff; color: #1f1f1f; font-size: 12px; font-weight: 600; border: 1px solid #dadce0; }
+.g-btn:hover { background: #f1f3f4; }
+.g-btn.big { padding: 8px 16px 8px 12px; font-size: 13px; margin: 6px 0 4px; }
+.acct-google { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+
+.acct-menu .mm-item > .avatar, .mm-item > .avatar { flex: none; }
+.acct-menu .mm-item kbd { flex: none; }
+.g-btn { white-space: nowrap; }

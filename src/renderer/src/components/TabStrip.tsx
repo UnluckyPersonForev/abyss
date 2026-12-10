@@ -4,14 +4,21 @@ import { call, hostOf, type BrowserState } from '../api'
 import { sfx } from '../sounds'
 import { Favicon } from './Sidebar'
 import { Icon } from './Icon'
+import AccountMenu, { Avatar } from './AccountMenu'
 
 interface Props {
   state: BrowserState
   renameSpace: string | null
   onRenamed: () => void
+  holdOverlay: (on: boolean) => void
+  onManage: () => void
 }
 
-export default function TabStrip({ state, renameSpace, onRenamed }: Props) {
+export default function TabStrip({ state, renameSpace, onRenamed, holdOverlay, onManage }: Props) {
+  const [menu, setMenu] = useState<DOMRect | null>(null)
+  const held = useRef(false)
+  useEffect(() => { if (held.current !== !!menu) { held.current = !!menu; holdOverlay(!!menu) } }, [menu])
+  const multi = state.accounts.length > 1
   const tabs = state.tabs.filter((t) => t.spaceId === state.activeSpace)
   const space = state.spaces.find((s) => s.id === state.activeSpace)
   const [drag, setDrag] = useState<number | null>(null)
@@ -66,7 +73,8 @@ export default function TabStrip({ state, renameSpace, onRenamed }: Props) {
         {tabs.map((t, i) => (
           <div
             key={t.id}
-            className={'ttab nodrag' + (t.id === state.activeId ? ' active' : '') + (t.pinned ? ' pinned' : '') + (t.sleeping ? ' asleep' : '') + (over === i ? ' over' : '')}
+            className={'ttab nodrag' + (t.id === state.activeId ? ' active' : '') + (t.pinned ? ' pinned' : '') + (t.sleeping ? ' asleep' : '') + (over === i ? ' over' : '') + (t.identity === 'incognito' || t.identity === 'guest' ? ' private ' + t.identity : '')}
+            style={{ ['--acct' as any]: multi ? state.accounts.find((a) => a.id === t.identity)?.color : undefined }}
             draggable
             onDragStart={() => setDrag(t.id)}
             onDragOver={(e) => { e.preventDefault(); setOver(i) }}
@@ -75,8 +83,9 @@ export default function TabStrip({ state, renameSpace, onRenamed }: Props) {
             onMouseDown={(e) => { if (e.button === 0) { sfx.click(); call('activate', t.id) } }}
             onAuxClick={(e) => { if (e.button === 1) { sfx.close(); call('close', t.id) } }}
             onContextMenu={(e) => { e.preventDefault(); call('tabMenu', t.id) }}
-            title={t.title + (t.sleeping ? ' — asleep' : '')}
+            title={t.title + (t.sleeping ? ' — asleep' : '') + (t.identity === 'incognito' ? ' — Incognito' : t.identity === 'guest' ? ' — Guest' : multi ? ' — ' + (state.accounts.find((a) => a.id === t.identity)?.name ?? '') : '')}
           >
+            {(t.identity === 'incognito' || t.identity === 'guest' || (multi && !t.pinned)) && <Avatar identity={t.identity} state={state} size={14} />}
             <Favicon tab={t} />
             {!t.pinned && <span className="tab-title">{t.title || hostOf(t.url) || 'New Tab'}</span>}
             {(t.audible || t.muted) && (
@@ -91,9 +100,15 @@ export default function TabStrip({ state, renameSpace, onRenamed }: Props) {
             )}
           </div>
         ))}
-        <button className="strip-new nodrag" title="New tab (Ctrl+T)" onClick={() => { sfx.open(); call('newTab') }}>
-          <Icon name="plus" />
-        </button>
+        <div className="strip-new-wrap nodrag">
+          <button className="strip-new" title="New tab (Ctrl+T)" onClick={() => { sfx.open(); call('newTab') }}>
+            <Icon name="plus" />
+          </button>
+          <button className={'strip-more' + (menu ? ' open' : '')} title="New Incognito, Guest or other-account tab" onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setMenu((m) => (m ? null : r)) }}>
+            <Icon name="chevron" size={13} />
+          </button>
+          {menu && <AccountMenu state={state} anchor={menu} current={state.tabs.find((x) => x.id === state.activeId)?.identity ?? ''} onClose={() => setMenu(null)} onManage={onManage} />}
+        </div>
       </div>
       <div className="caption-space" />
     </div>

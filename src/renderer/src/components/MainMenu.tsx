@@ -37,7 +37,9 @@ export default function MainMenu({ tab, settings, onClose, openPanel, openPalett
       <div className="mm-backdrop" onMouseDown={onClose} />
       <div className="main-menu">
         <Item icon="plus" label="New tab" hint="Ctrl+T" onClick={() => call('newTab')} />
-        <Item icon="folder" label="New Space (separate logins)" onClick={() => call('spacesMenu')} />
+        <Item icon="mask" label="New Incognito tab" hint="Ctrl+Shift+N" onClick={() => call('newTab', undefined, 'incognito')} />
+        <Item icon="user" label="New Guest tab" onClick={() => call('newTab', undefined, 'guest')} />
+        <Item icon="folder" label="New Space (tab group)" onClick={() => call('spacesMenu')} />
         <Item icon="history" label="Reopen closed tab" hint="Ctrl+Shift+T" onClick={() => call('reopenClosed')} />
         <div className="mm-sep" />
         <Item icon="history" label="History" hint="Ctrl+H" onClick={() => openPanel('history')} />
