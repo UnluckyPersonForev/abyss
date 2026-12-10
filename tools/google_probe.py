@@ -25,7 +25,10 @@ async def js(ws, expr):
 async def main():
     await drive.evaluate("const s = await new Promise(r => { const off = window.abyss.on('state', x => { off(); r(x) }); window.abyss.call('init') }); for (const t of s.tabs) if (/google|clever/.test(t.url)) await window.abyss.call('close', t.id); return 1")
     await asyncio.sleep(1)
-    await drive.evaluate(f"await window.abyss.call('newTab', {json.dumps(URL)}, 'incognito'); return 1")
+    if 'acct' in sys.argv:  # the user's path: ＋ ▾ → Add Google account
+        await drive.evaluate("await window.abyss.call('addGoogleAccount'); return 1")
+    else:
+        await drive.evaluate(f"await window.abyss.call('newTab', {json.dumps(URL)}, 'incognito'); return 1")
     ws = None
     for _ in range(30):
         await asyncio.sleep(1)

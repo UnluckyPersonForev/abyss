@@ -2,7 +2,7 @@
 // their back/forward history + scroll position so they wake up where they were.
 import { WebContentsView, Session, NavigationEntry } from 'electron'
 import type { TabInfo } from '../shared/types'
-import { isSignIn, prepareLoad, releaseIdentity } from './identity'
+import { prepareLoad, releaseIdentity } from './identity'
 
 export const NEWTAB = 'abyss://newtab'
 export const isInternal = (url: string) => url.startsWith('abyss://')
@@ -95,11 +95,14 @@ export class Tab {
     const wc = this.wc
     if (!wc) return
     ;(async () => {
-      // A brand-new page applies identity changes too late for its first request, so give the
-      // Google sign-in page a blank page to switch on first.
-      if (isSignIn(url) && !wc.getURL()) await wc.loadURL('about:blank').catch(() => {})
-      await prepareLoad(wc, url)
-      if (!wc.isDestroyed()) wc.loadURL(url)
+      // A brand-new page applies the browser identity too late for its first request:
+      // let it settle on a blank page first (a few ms), then load the real address.
+      const fresh = !wc.getURL()
+      if (fresh) await wc.loadURL('about:blank').catch(() => {})
+      await prepareLoad(wc)
+      if (wc.isDestroyed()) return
+      await wc.loadURL(url).catch(() => {})
+      if (fresh && !wc.isDestroyed()) wc.navigationHistory.clear() // drop the blank step from Back
     })()
   }
 
