@@ -7,6 +7,7 @@ const P: Record<string, string> = {
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1-4 4.5-6 8-6s7 2 8 6',
   chevron: 'M6 9l6 6 6-6',
   check: 'M5 12l5 5L20 7',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   import: 'M12 3v12M7 10l5 5 5-5M4 15v5h16v-5',
   spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z',
   camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',

@@ -561,3 +561,21 @@ input[type=range] { flex: 1; accent-color: var(--accent); }
 .acct-menu .mm-item > .avatar, .mm-item > .avatar { flex: none; }
 .acct-menu .mm-item kbd { flex: none; }
 .g-btn { white-space: nowrap; }
+
+/* ---------- new-tab shortcuts: add / edit ---------- */
+.dial-x { display: none; }
+.dial-tools { position: absolute; top: 4px; right: 4px; display: flex; gap: 2px; opacity: 0; transition: opacity .15s; }
+.dial:hover .dial-tools { opacity: 1; }
+.dial-tools button { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; color: var(--muted); background: color-mix(in srgb, var(--panel) 80%, transparent); }
+.dial-tools button:hover { background: var(--line); color: var(--text); }
+.dial.add { border-style: dashed; color: var(--muted); cursor: pointer; }
+.dial.add:hover { color: var(--text); border-color: var(--accent); }
+.add-plus { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--panel-2); color: var(--accent); }
+.nt-dial { grid-template-columns: repeat(auto-fill, 120px); max-width: 792px; justify-content: center; width: 100%; }
+.sc-backdrop { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(0, 0, 0, .35); animation: fade .12s; }
+.sc-form { width: min(380px, 92%); padding: 18px 20px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0,0,0,.5), var(--glow); animation: pop .16s var(--ease); }
+.sc-form h3 { margin: 0 0 4px; font-size: 16px; }
+.sc-form .field { margin-top: 12px; }
+.sc-form .field input { font-family: var(--font); letter-spacing: normal; }
+.sc-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.dial .add-plus { width: 28px; flex: none; }

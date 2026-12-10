@@ -134,6 +134,7 @@ export const defaultSettings: Settings = {
   tabLayout: 'top',
   welcomed: false,
   hiddenTiles: [],
+  shortcuts: [],
   searchEngine: 'duckduckgo',
   adblock: true,
   allowlist: [],

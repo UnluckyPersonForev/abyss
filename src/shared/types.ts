@@ -93,6 +93,7 @@ export interface Settings {
   tabLayout: 'top' | 'side'
   welcomed: boolean
   hiddenTiles: string[]
+  shortcuts: { url: string; title: string }[] // tiles the user added with ＋
   searchEngine: 'duckduckgo' | 'google' | 'brave' | 'bing'
   adblock: boolean
   allowlist: string[]
