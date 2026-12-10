@@ -6,7 +6,7 @@ export default defineConfig({
   main: { plugins: [externalizeDepsPlugin()] },
   preload: {
     plugins: [externalizeDepsPlugin()],
-    build: { rollupOptions: { input: { ui: resolve('src/preload/ui.ts') } } }
+    build: { rollupOptions: { input: { ui: resolve('src/preload/ui.ts'), page: resolve('src/preload/page.ts') } } }
   },
   renderer: {
     plugins: [react()],

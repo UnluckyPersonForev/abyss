@@ -25,7 +25,71 @@ export function openDb(): void {
       INSERT INTO history_fts(rowid, url, title) VALUES (new.rowid, new.url, new.title); END;
     CREATE TABLE IF NOT EXISTS bookmarks (url TEXT PRIMARY KEY, title TEXT, added INTEGER);
     CREATE TABLE IF NOT EXISTS stats (k TEXT PRIMARY KEY, v INTEGER);
+    -- Search everything: the text of pages you visited (never Incognito/Guest), newest 5000 kept
+    CREATE VIRTUAL TABLE IF NOT EXISTS pages USING fts5(url UNINDEXED, title, body, seen UNINDEXED, tokenize='unicode61 remove_diacritics 2');
+    -- Auto-archive: tabs filed away after N hours unused
+    CREATE TABLE IF NOT EXISTS archive (id INTEGER PRIMARY KEY, url TEXT, title TEXT, favicon TEXT,
+      spaceId TEXT, identity TEXT, archived INTEGER);
+    -- Password manager: passwords encrypted with Windows (safeStorage/DPAPI)
+    CREATE TABLE IF NOT EXISTS passwords (id INTEGER PRIMARY KEY, origin TEXT, username TEXT, secret BLOB,
+      created INTEGER, updated INTEGER, used INTEGER, UNIQUE(origin, username));
+    CREATE TABLE IF NOT EXISTS never_save (origin TEXT PRIMARY KEY);
   `)
+}
+
+export const getDb = () => db
+
+// ---- page text (search everything) ----
+export function savePageText(url: string, title: string, body: string): void {
+  if (skipHistory(url)) return
+  db.prepare('DELETE FROM pages WHERE url = ?').run(url)
+  db.prepare('INSERT INTO pages(url, title, body, seen) VALUES(?, ?, ?, ?)').run(url, title, body.slice(0, 60000), Date.now())
+  if (Math.random() < 0.02) db.exec('DELETE FROM pages WHERE rowid IN (SELECT rowid FROM pages ORDER BY seen DESC LIMIT -1 OFFSET 5000)')
+}
+
+export interface PageHit { url: string; title: string; snippet: string; seen: number }
+
+export function searchPages(q: string, limit = 20): PageHit[] {
+  const terms = q.trim().split(/\s+/).filter(Boolean).map((t) => '"' + t.replace(/"/g, '') + '"*')
+  if (!terms.length) return []
+  try {
+    return db.prepare(`SELECT url, title, seen, snippet(pages, 2, '[[', ']]', ' … ', 14) AS snippet FROM pages
+      WHERE pages MATCH ? ORDER BY bm25(pages, 0, 4, 1), seen DESC LIMIT ?`).all(terms.join(' '), limit) as unknown as PageHit[]
+  } catch {
+    return []
+  }
+}
+
+export function clearPages(): void {
+  db.exec('DELETE FROM pages')
+}
+
+export function pagesCount(): number {
+  return ((db.prepare('SELECT count(*) AS n FROM pages').get() as any)?.n as number) ?? 0
+}
+
+// ---- archive ----
+export interface Archived { id: number; url: string; title: string; favicon?: string; spaceId: string; identity: string; archived: number }
+
+export function archiveTab(t: Omit<Archived, 'id' | 'archived'>): void {
+  db.prepare('INSERT INTO archive(url, title, favicon, spaceId, identity, archived) VALUES(?, ?, ?, ?, ?, ?)')
+    .run(t.url, t.title, t.favicon ?? null, t.spaceId, t.identity, Date.now())
+}
+
+export function listArchive(q = ''): Archived[] {
+  const like = '%' + q.trim() + '%'
+  return db.prepare(`SELECT * FROM archive WHERE ? = '' OR title LIKE ? OR url LIKE ? ORDER BY archived DESC LIMIT 500`)
+    .all(q.trim(), like, like) as unknown as Archived[]
+}
+
+export function takeArchived(id: number): Archived | undefined {
+  const a = db.prepare('SELECT * FROM archive WHERE id = ?').get(id) as unknown as Archived | undefined
+  db.prepare('DELETE FROM archive WHERE id = ?').run(id)
+  return a
+}
+
+export function clearArchive(): void {
+  db.exec('DELETE FROM archive')
 }
 
 const skipHistory = (url: string) => !/^https?:/i.test(url)
@@ -135,6 +199,9 @@ export const defaultSettings: Settings = {
   welcomed: false,
   hiddenTiles: [],
   shortcuts: [],
+  archiveAfterHours: 12,
+  rememberPageText: true,
+  offerPasswords: true,
   searchEngine: 'duckduckgo',
   adblock: true,
   allowlist: [],

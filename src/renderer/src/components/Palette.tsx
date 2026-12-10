@@ -12,11 +12,16 @@ export default function Palette({ state, settings, onClose, openPanel }: { state
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
   const [hist, setHist] = useState<Suggestion[]>([])
+  const [pages, setPages] = useState<{ url: string; title: string; snippet: string }[]>([])
+  const [arch, setArch] = useState<{ id: number; url: string; title: string }[]>([])
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => { input.current?.focus(); sfx.sonar() }, [])
   useEffect(() => {
-    if (q.trim()) call<Suggestion[]>('suggest', q).then((r) => setHist(r.filter((s) => s.kind !== 'tab')))
-    else setHist([])
+    if (q.trim().length > 1) {
+      call<Suggestion[]>('suggest', q).then((r) => setHist(r.filter((s) => s.kind !== 'tab')))
+      call<typeof pages>('searchPages', q).then(setPages)
+      call<typeof arch>('archiveList', q).then((a) => setArch(a.slice(0, 4)))
+    } else { setHist([]); setPages([]); setArch([]) }
   }, [q])
 
   const L = settings.limits
@@ -37,6 +42,9 @@ export default function Palette({ state, settings, onClose, openPanel }: { state
     { id: 'dl', label: 'Downloads', hint: 'Ctrl+J', icon: 'download', run: () => openPanel('downloads') },
     { id: 'hist', label: 'History', hint: 'Ctrl+H', icon: 'history', run: () => openPanel('history') },
     { id: 'settings', label: 'Settings', icon: 'gear', run: () => openPanel('settings') },
+    { id: 'passwords', label: 'Passwords', icon: 'key', run: () => openPanel('passwords') },
+    { id: 'archive', label: 'Archived tabs', icon: 'archive', run: () => openPanel('archive') },
+    { id: 'incog', label: 'New Incognito tab', hint: 'Ctrl+Shift+N', icon: 'mask', run: () => call('newTab', undefined, 'incognito') },
     { id: 'layout', label: settings.tabLayout === 'top' ? 'Move tabs to the side' : 'Move tabs to the top', icon: 'collapse', run: () => call('setSettings', { tabLayout: settings.tabLayout === 'top' ? 'side' : 'top' }) },
     { id: 'side', label: 'Toggle sidebar', hint: 'Ctrl+Shift+B', icon: 'collapse', run: () => call('setSettings', { sidebarCollapsed: !settings.sidebarCollapsed }) },
     { id: 'sounds', label: (settings.sounds ? 'Mute' : 'Unmute') + ' interface sounds', icon: 'sound', run: () => call('setSettings', { sounds: !settings.sounds }) },
@@ -66,8 +74,13 @@ export default function Palette({ state, settings, onClose, openPanel }: { state
       .map((x) => x.it)
     const h: Item[] = hist.map((s) => ({ id: 'h-' + s.url, label: s.title, hint: hostOf(s.url), icon: s.kind === 'bookmark' ? 'star' : 'history', run: () => call('navigate', s.url) }))
     const search: Item[] = ql ? [{ id: 'search', label: `Search or go to “${q}”`, icon: 'search', run: () => call('navigate', q) }] : []
-    return [...search, ...ranked.slice(0, ql ? 8 : 12), ...h.slice(0, 5)]
-  }, [q, actions, hist, state.tabs])
+    const seenUrl = new Set(h.map((x) => x.id.slice(2)))
+    const text: Item[] = pages.filter((p) => !seenUrl.has(p.url)).slice(0, 6).map((p) => ({
+      id: 'p-' + p.url, label: p.title || hostOf(p.url), hint: p.snippet.replace(/\[\[|\]\]/g, '').replace(/\s+/g, ' ').slice(0, 90), icon: 'search', run: () => call('navigate', p.url)
+    }))
+    const archived: Item[] = arch.map((a) => ({ id: 'a-' + a.id, label: a.title || hostOf(a.url), hint: 'Archived tab', icon: 'archive', run: () => call('archiveRestore', a.id) }))
+    return [...search, ...ranked.slice(0, ql ? 8 : 12), ...h.slice(0, 5), ...text, ...archived]
+  }, [q, actions, hist, pages, arch, state.tabs])
 
   useEffect(() => setSel(0), [q])
 

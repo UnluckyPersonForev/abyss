@@ -114,6 +114,21 @@ function Import() {
   )
 }
 
+function SearchEverything({ settings }: { settings: Settings }) {
+  const [n, setN] = useState<number | null>(null)
+  const refresh = () => call<{ count: number }>('pagesInfo').then((r) => setN(r.count))
+  useEffect(() => { refresh() }, [])
+  return (
+    <div>
+      <div className="ctl-row" style={{ paddingTop: 0 }}>
+        <div><b>Remember page text</b><p className="muted">Ctrl+K and History find pages by what they said, not just the title. Stored only on this PC, never for Incognito or Guest.</p></div>
+        <Toggle on={settings.rememberPageText} onChange={(v) => call('setSettings', { rememberPageText: v })} />
+      </div>
+      <p className="muted small">{n ?? '…'} pages remembered · <button className="link small" onClick={() => call('clearPages').then(refresh)}>Clear</button></p>
+    </div>
+  )
+}
+
 function DefaultBrowser() {
   const [st, setSt] = useState<{ packaged: boolean; isDefault: boolean } | null>(null)
   const [err, setErr] = useState('')
@@ -180,6 +195,15 @@ export default function SettingsPanel({ settings, update, state }: { settings: S
 
       <h3>Updates</h3>
       <Updates u={update} />
+
+      <h3>Search everything</h3>
+      <SearchEverything settings={settings} />
+
+      <h3>Passwords &amp; archive</h3>
+      <div className="pw-links">
+        <button className="btn" onClick={() => window.dispatchEvent(new CustomEvent('abyss-panel', { detail: 'passwords' }))}><Icon name="key" size={14} /> Passwords</button>
+        <button className="btn" onClick={() => window.dispatchEvent(new CustomEvent('abyss-panel', { detail: 'archive' }))}><Icon name="archive" size={14} /> Archived tabs</button>
+      </div>
 
       <h3>Privacy</h3>
       <ul className="facts">

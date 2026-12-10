@@ -6,7 +6,11 @@ A fast, private, gamer-styled web browser for Windows, built on Chromium (Electr
 - **Performance** — live CPU/RAM, presets (Balanced / Gaming / Battery saver), tab sleeping that keeps your place, automatic Game mode
 - **VPN** — browser-only WireGuard tunnel per Space (Mullvad account number or any WireGuard `.conf`), no admin rights
 - **AI** — `Ctrl+Shift+A` sends a screenshot of the tab to a side panel (Claude with your API key, or free Gemini)
-- **Spaces** — separate tabs, cookies and logins
+- **Accounts** — sign each into a Google account; Incognito and Guest tabs from the ＋ ▾ menu
+- **Passwords** — saves and fills logins (Windows-encrypted), imports Chrome's CSV export
+- **Auto-archive** — tabs unused for 12 hours are filed away, searchable and restorable
+- **Search everything** — Ctrl+K and History find pages by their text, not just titles
+- **Spaces** — tab groups
 - **Themes** — Abyss, Ion, Cartridge, Aurora, Synthwave, 8-Bit, Test Chamber, Frost
 - `Ctrl+K` command bar, ⋮ menu with everything, no telemetry, no sponsored content
 

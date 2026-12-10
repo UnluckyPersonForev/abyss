@@ -9,6 +9,9 @@ import NewTab from './components/NewTab'
 import Palette from './components/Palette'
 import FindBar from './components/FindBar'
 import PermissionBar from './components/PermissionBar'
+import PasswordBar, { type PwOffer } from './components/PasswordBar'
+import PasswordsPanel from './panels/PasswordsPanel'
+import ArchivePanel from './panels/ArchivePanel'
 import ControlPanel from './panels/ControlPanel'
 import ShieldsPanel from './panels/ShieldsPanel'
 import VpnPanel from './panels/VpnPanel'
@@ -18,7 +21,7 @@ import SettingsPanel from './panels/SettingsPanel'
 import AiPanel, { type AiAttach, type AiMsg } from './panels/AiPanel'
 import type { UpdateState } from './panels/SettingsPanel'
 
-export type PanelId = 'control' | 'shields' | 'vpn' | 'downloads' | 'history' | 'settings' | 'ai' | null
+export type PanelId = 'control' | 'shields' | 'vpn' | 'downloads' | 'history' | 'settings' | 'ai' | 'passwords' | 'archive' | null
 
 export default function App() {
   const [state, setState] = useState<BrowserState>({ tabs: [], activeId: null, spaces: [], activeSpace: 'main', accounts: [], privateVpn: false, fullscreen: false })
@@ -35,6 +38,7 @@ export default function App() {
   const [renameSpace, setRenameSpace] = useState<string | null>(null)
   const [aiMsgs, setAiMsgs] = useState<AiMsg[]>([])
   const [update, setUpdate] = useState<UpdateState | null>(null)
+  const [pwOffer, setPwOffer] = useState<PwOffer | null>(null)
   const [aiAttach, setAiAttach] = useState<AiAttach | null>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const addressRef = useRef<HTMLInputElement>(null)
@@ -48,6 +52,7 @@ export default function App() {
       on('stats', setStats),
       on('vpn', setVpn),
       on('update', setUpdate),
+      on('pw-offer', (o: PwOffer) => setPwOffer(o)),
       on('downloads', setDownloads),
       on('permission', (p: PermissionAsk) => setPerms((l) => [...l, p])),
       on('ai-attach', (a: AiAttach) => { sfx.sonar(); setAiAttach(a); setPanel('ai') }),
@@ -57,6 +62,8 @@ export default function App() {
         else if (cmd === 'find') setFind(true)
         else if (cmd === 'downloads') setPanel((p) => (p === 'downloads' ? null : 'downloads'))
         else if (cmd === 'history') setPanel((p) => (p === 'history' ? null : 'history'))
+        else if (cmd === 'passwords') setPanel('passwords')
+        else if (cmd === 'archive') setPanel('archive')
         else if (cmd === 'control') setPanel((p) => (p === 'control' ? null : 'control'))
         else if (cmd === 'toggle-sidebar') call('setSettings', { sidebarCollapsed: !settingsRef.current?.sidebarCollapsed })
         else if (cmd === 'downloads-started') sfx.on()
@@ -65,6 +72,9 @@ export default function App() {
     ]
     call('init')
     const f = () => setFind(true)
+    const openP = (e: Event) => setPanel((e as CustomEvent).detail)
+    window.addEventListener('abyss-panel', openP)
+    offs.push(() => window.removeEventListener('abyss-panel', openP))
     window.addEventListener('abyss-find', f)
     offs.push(() => window.removeEventListener('abyss-find', f))
     return () => offs.forEach((o) => o())
@@ -136,6 +146,7 @@ export default function App() {
           update={update}
         />
         {find && <FindBar onClose={() => { setFind(false); call('stopFind') }} />}
+        {pwOffer && <PasswordBar offer={pwOffer} onDone={() => setPwOffer(null)} />}
         {perms.length > 0 && (
           <PermissionBar ask={perms[0]} onDone={(ok) => { call('resolvePermission', perms[0].id, ok); setPerms((l) => l.slice(1)) }} />
         )}
@@ -159,6 +170,8 @@ export default function App() {
               {panel === 'downloads' && <DownloadsPanel downloads={downloads} />}
               {panel === 'history' && <HistoryPanel />}
               {panel === 'settings' && <SettingsPanel settings={settings} update={update} state={state} />}
+              {panel === 'passwords' && <PasswordsPanel settings={settings} />}
+              {panel === 'archive' && <ArchivePanel settings={settings} />}
               {panel === 'ai' && <AiPanel msgs={aiMsgs} setMsgs={setAiMsgs} attach={aiAttach} setAttach={setAiAttach} />}
               <button className="panel-close" title="Close panel" onClick={() => setPanel(null)}>✕</button>
             </aside>

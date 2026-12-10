@@ -4,7 +4,7 @@ import {
   ipcMain, Input, nativeTheme, dialog
 } from 'electron'
 import { join, parse } from 'path'
-import { existsSync } from 'fs'
+import { existsSync, writeFileSync } from 'fs'
 import { Tab, NEWTAB, isInternal } from './tabs'
 import * as store from './store'
 import * as adblock from './adblock'
@@ -15,6 +15,7 @@ import * as updater from './updater'
 import * as importer from './importer'
 import * as defaultBrowser from './defaultbrowser'
 import * as google from './google'
+import * as passwords from './passwords'
 import { CHROME_UA } from './identity'
 import { isPrivate, type Account, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Space } from '../shared/types'
 
@@ -33,8 +34,10 @@ interface SavedSession {
   activeSpace: string
   accounts?: Account[]
   privateVpn?: boolean
-  tabs: { spaceId: string; identity?: string; url: string; title: string; pinned: boolean; favicon?: string; active?: boolean }[]
+  tabs: { spaceId: string; identity?: string; url: string; title: string; pinned: boolean; favicon?: string; active?: boolean; lastActive?: number }[]
 }
+
+interface PasswordOffer { id: number; origin: string; username: string; password: string; kind: 'new' | 'update'; tabId: number }
 
 const COLORS = ['#22d3ee', '#e879f9', '#8b7cff', '#3ddc97', '#fbbf24', '#fb7185', '#60a5fa']
 const PRIVATE_NAMES: Record<string, string> = { incognito: 'Incognito', guest: 'Guest' }
@@ -60,6 +63,9 @@ export class Browser {
   permSeq = 1
   saveTimer: NodeJS.Timeout | null = null
   googleTimers = new Map<string, NodeJS.Timeout>()
+  pwOffers = new Map<number, PasswordOffer>()
+  pwSeq = 1
+  lastUser = new Map<number, { origin: string; username: string }>() // per webContents: username typed on an earlier step
 
   constructor() {
     this.settings = store.loadSettings()
@@ -97,7 +103,10 @@ export class Browser {
     })
     this.restore()
     this.registerIpc()
+    this.registerPasswordIpc()
     setTimeout(() => { for (const a of this.accounts) this.refreshGoogle(a.id) }, 4000)
+    setInterval(() => this.archiveOld(), 5 * 60_000)
+    setTimeout(() => this.archiveOld(), 60_000)
   }
 
   // ---------- sessions (one per account; Incognito and Guest live in memory only) ----------
@@ -120,6 +129,7 @@ export class Browser {
     const acct = this.accounts.find((a) => a.id === identity)
     s = session.fromPartition(isPrivate(identity) ? 'abyss-' + identity : acct?.partition ?? 'persist:space-main')
     s.setUserAgent(CHROME_UA)
+    s.registerPreloadScript({ type: 'frame', id: 'abyss-page', filePath: join(__dirname, '../preload/page.js') })
     adblock.attachSession(s)
     control.applyNet(s)
     vpn.routeSession(s, this.wantsVpn(identity))
@@ -227,6 +237,90 @@ export class Browser {
     }, delay))
   }
 
+  // ---------- search everything ----------
+  textTimers = new WeakMap<Tab, NodeJS.Timeout>()
+  rememberText(tab: Tab): void {
+    if (!this.settings.rememberPageText || isPrivate(tab.identity) || !/^https?:/.test(tab.url)) return
+    clearTimeout(this.textTimers.get(tab))
+    this.textTimers.set(tab, setTimeout(async () => {
+      const wc = tab.wc
+      if (!wc || wc.isDestroyed()) return
+      try {
+        const body = await wc.executeJavaScript('document.body ? document.body.innerText.slice(0, 60000) : ""', true)
+        if (typeof body === 'string' && body.trim().length > 40) store.savePageText(wc.getURL(), wc.getTitle(), body)
+      } catch { /* page navigated away */ }
+    }, 2500))
+  }
+
+  // ---------- auto-archive ----------
+  archiveOld(): void {
+    const hours = this.settings.archiveAfterHours
+    if (!hours) return
+    const cutoff = Date.now() - hours * 3600_000
+    const visible = new Set(this.activeBySpace.values())
+    const old = this.tabs.filter((t) => !t.pinned && !t.audible && !visible.has(t.id) && !isPrivate(t.identity) && t.lastActive < cutoff)
+    if (!old.length) return
+    for (const t of old) this.archive(t, false)
+    this.pushState(); this.save()
+  }
+
+  archive(t: Tab, push = true): void {
+    if (!isInternal(t.url)) store.archiveTab({ url: t.url, title: t.title, favicon: t.favicon, spaceId: t.spaceId, identity: t.identity })
+    const wasActive = this.active === t
+    if (t.view && this.win.contentView.children.includes(t.view)) this.win.contentView.removeChildView(t.view)
+    t.destroyView()
+    this.tabs = this.tabs.filter((x) => x !== t)
+    if (wasActive) {
+      const next = this.tabs.filter((x) => x.spaceId === t.spaceId).sort((a, b) => b.lastActive - a.lastActive)[0]
+      if (next) this.activate(next.id)
+      else this.newTab(NEWTAB, { spaceId: t.spaceId })
+    }
+    if (push) { this.pushState(); this.save() }
+  }
+
+  // ---------- passwords (messages from the page helper, see preload/page.ts) ----------
+  tabOf(wc: WebContents): Tab | undefined {
+    return this.tabs.find((t) => t.wc === wc)
+  }
+
+  registerPasswordIpc(): void {
+    const frameOrigin = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => passwords.originOf(e.senderFrame?.url ?? '')
+    ipcMain.on('abyss-pw-user', (e, username: string) => {
+      const origin = frameOrigin(e)
+      if (origin && typeof username === 'string') this.lastUser.set(e.sender.id, { origin, username: username.slice(0, 200) })
+    })
+    ipcMain.on('abyss-pw-capture', (e, d: { username: string; password: string }) => {
+      const tab = this.tabOf(e.sender)
+      const origin = frameOrigin(e)
+      if (!tab || !origin || isPrivate(tab.identity) || !this.settings.offerPasswords) return
+      if (typeof d?.password !== 'string' || !d.password || d.password.length > 500) return
+      if (passwords.isNever(origin)) return
+      let username = String(d.username ?? '').slice(0, 200)
+      const prev = this.lastUser.get(e.sender.id)
+      if (!username && prev?.origin === origin) username = prev.username
+      const kind = passwords.compare(origin, username, d.password)
+      if (kind === 'same') return
+      const offer: PasswordOffer = { id: this.pwSeq++, origin, username, password: d.password, kind, tabId: tab.id }
+      this.pwOffers.set(offer.id, offer)
+      this.send('pw-offer', { id: offer.id, origin, username, kind, tabId: tab.id })
+    })
+    ipcMain.handle('abyss-pw-list', (e) => {
+      const tab = this.tabOf(e.sender)
+      const origin = frameOrigin(e)
+      if (!tab || !origin || tab.identity === 'guest') return []
+      return passwords.forOrigin(origin).map((l) => ({ id: l.id, username: l.username }))
+    })
+    ipcMain.handle('abyss-pw-fill', (e, id: number) => {
+      const tab = this.tabOf(e.sender)
+      const origin = frameOrigin(e)
+      if (!tab || !origin || tab.identity === 'guest') return null
+      const cred = passwords.get(Number(id))
+      if (!cred || cred.origin !== origin) return null // only the site it was saved for
+      passwords.markUsed(Number(id))
+      return { username: cred.username, password: cred.password }
+    })
+  }
+
   // Last Incognito/Guest tab closed → forget everything that session saw.
   wipePrivate(identity: string): void {
     const s = this.sessions.get(identity)
@@ -253,7 +347,7 @@ export class Browser {
       return { action: 'deny' }
     })
     wc.on('did-start-loading', () => { tab.loading = true; this.pushTab(tab) })
-    wc.on('did-stop-loading', () => { tab.loading = false; this.pushTab(tab) })
+    wc.on('did-stop-loading', () => { tab.loading = false; this.pushTab(tab); this.rememberText(tab) })
     wc.on('did-start-navigation', (d) => {
       if (d.isMainFrame && !d.isSameDocument) { adblock.resetCount(wc.id); tab.blocked = 0; tab.favicon = undefined }
     })
@@ -561,6 +655,7 @@ export class Browser {
       const tab = new Tab(t.spaceId, identity, t.url, this.sessionFor(identity), this.hooks, t.title)
       tab.pinned = t.pinned
       tab.favicon = t.favicon
+      if (t.lastActive) tab.lastActive = t.lastActive
       this.tabs.push(tab)
       if (t.active) this.activeBySpace.set(t.spaceId, tab.id)
       if (t.active && t.spaceId === this.activeSpace) active = tab
@@ -582,7 +677,7 @@ export class Browser {
       accounts: this.accounts,
       privateVpn: this.privateVpn,
       // Incognito and Guest tabs are never written to disk.
-      tabs: this.tabs.filter((t) => !isPrivate(t.identity)).map((t) => ({ spaceId: t.spaceId, identity: t.identity, url: t.url, title: t.title, pinned: t.pinned, favicon: t.favicon, active: actives.has(t.id) }))
+      tabs: this.tabs.filter((t) => !isPrivate(t.identity)).map((t) => ({ spaceId: t.spaceId, identity: t.identity, url: t.url, title: t.title, pinned: t.pinned, favicon: t.favicon, active: actives.has(t.id), lastActive: t.lastActive }))
     }
     store.writeJson('session.json', data)
   }
@@ -836,6 +931,55 @@ export class Browser {
     },
     popOut: () => { if (this.active) this.popOutVideo(this.active) },
     init: () => { this.pushAll(); return true },
+    // passwords
+    pwOfferReply: (id: number, answer: 'save' | 'never' | 'later') => {
+      const o = this.pwOffers.get(id)
+      this.pwOffers.delete(id)
+      if (!o) return
+      if (answer === 'save') passwords.save(o.origin, o.username, o.password)
+      if (answer === 'never') passwords.neverSave(o.origin)
+    },
+    pwList: (q?: string) => passwords.list(q ?? ''),
+    pwReveal: (id: number) => passwords.get(id)?.password ?? '',
+    pwCopy: (id: number, what: 'username' | 'password') => {
+      const c = passwords.get(id)
+      if (!c) return
+      clipboard.writeText(what === 'password' ? c.password : c.username)
+      if (what === 'password') setTimeout(async () => { if ((await clipboard.readText()) === c.password) clipboard.clear() }, 30_000) // wipe the copied password after 30 s
+    },
+    pwUpdate: (id: number, username: string, password?: string) => passwords.update(id, username, password || undefined),
+    pwDelete: (id: number) => passwords.remove(id),
+    pwAdd: (url: string, username: string, password: string) => {
+      const origin = passwords.originOf(/^https?:/i.test(url) ? url : 'https://' + url)
+      if (!origin || !password) throw new Error('Enter a site address and a password.')
+      passwords.save(origin, username, password)
+    },
+    pwImport: (csv: string) => passwords.importCsv(csv),
+    pwExport: async () => {
+      const r = await dialog.showSaveDialog({ defaultPath: 'Abyss passwords.csv', filters: [{ name: 'CSV', extensions: ['csv'] }] })
+      if (r.canceled || !r.filePath) return false
+      writeFileSync(r.filePath, passwords.exportCsv())
+      return true
+    },
+    pwCount: () => passwords.count(),
+    // archive
+    archiveList: (q?: string) => store.listArchive(q ?? ''),
+    archiveRestore: (id: number) => {
+      const a = store.takeArchived(id)
+      if (!a) return
+      this.newTab(a.url, {
+        spaceId: this.spaces.some((s) => s.id === a.spaceId) ? a.spaceId : this.activeSpace,
+        identity: this.identityExists(a.identity) && !isPrivate(a.identity) ? a.identity : undefined,
+        title: a.title
+      })
+    },
+    archiveDelete: (id: number) => { store.takeArchived(id) },
+    archiveClear: () => store.clearArchive(),
+    archiveTab: (id: number) => { const t = this.tabs.find((x) => x.id === id); if (t) this.archive(t) },
+    // search everything
+    searchPages: (q: string) => store.searchPages(q, 12),
+    pagesInfo: () => ({ count: store.pagesCount() }),
+    clearPages: () => store.clearPages(),
     importSources: () => importer.sources(),
     importRun: (id: string, what: { bookmarks: boolean; history: boolean }) => importer.importFrom(id, what),
     defaultState: async () => ({ packaged: app.isPackaged, isDefault: await defaultBrowser.isDefault() }),
@@ -881,6 +1025,7 @@ export class Browser {
         { label: t.pinned ? 'Unpin' : 'Pin', click: () => this.api.togglePin(id) },
         { label: t.muted ? 'Unmute' : 'Mute', click: () => this.api.toggleMute(id) },
         { label: 'Sleep now', enabled: !!t.wc && t !== this.active, click: () => this.api.sleepTab(id) },
+        { label: 'Archive (close, find it later in Archived tabs)', enabled: !isPrivate(t.identity), click: () => this.archive(t) },
         { label: 'Copy address', click: () => clipboard.writeText(t.url) },
         {
           label: 'Open as',

@@ -44,6 +44,8 @@ export default function MainMenu({ tab, settings, onClose, openPanel, openPalett
         <div className="mm-sep" />
         <Item icon="history" label="History" hint="Ctrl+H" onClick={() => openPanel('history')} />
         <Item icon="download" label="Downloads" hint="Ctrl+J" onClick={() => openPanel('downloads')} />
+        <Item icon="key" label="Passwords" onClick={() => openPanel('passwords')} />
+        <Item icon="archive" label="Archived tabs" onClick={() => openPanel('archive')} />
         <Item icon="star" label="Bookmark this page" hint="Ctrl+D" disabled={!web} onClick={() => call('toggleBookmark')} />
         <div className="mm-sep" />
         <Item icon="spark" label="Ask AI about this tab" hint="Ctrl+Shift+A" onClick={() => call('aiCapture')} />

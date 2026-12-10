@@ -1,7 +1,7 @@
 // Bridge for the browser interface only (never loaded into web pages).
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron'
 
-const CHANNELS = new Set(['state', 'tab', 'settings', 'stats', 'vpn', 'downloads', 'permission', 'find-result', 'command', 'bookmarked', 'ai-attach', 'ai-delta', 'update'])
+const CHANNELS = new Set(['state', 'tab', 'settings', 'stats', 'vpn', 'downloads', 'permission', 'find-result', 'command', 'bookmarked', 'ai-attach', 'ai-delta', 'update', 'pw-offer'])
 
 contextBridge.exposeInMainWorld('abyss', {
   call: (method: string, ...args: unknown[]) => ipcRenderer.invoke('abyss', method, ...args),

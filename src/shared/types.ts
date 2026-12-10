@@ -94,6 +94,9 @@ export interface Settings {
   welcomed: boolean
   hiddenTiles: string[]
   shortcuts: { url: string; title: string }[] // tiles the user added with ＋
+  archiveAfterHours: number // 0 = never
+  rememberPageText: boolean // search everything
+  offerPasswords: boolean
   searchEngine: 'duckduckgo' | 'google' | 'brave' | 'bing'
   adblock: boolean
   allowlist: string[]
