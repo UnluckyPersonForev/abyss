@@ -8,6 +8,7 @@ export const SIDE_APPS: SideApp[] = [
   { id: 'messenger', name: 'Messenger', url: 'https://www.messenger.com/', host: 'www.messenger.com' },
   { id: 'spotify', name: 'Spotify', url: 'https://open.spotify.com/', host: 'open.spotify.com' },
   { id: 'ytmusic', name: 'YouTube Music', url: 'https://music.youtube.com/', host: 'music.youtube.com' },
+  { id: 'twitch', name: 'Twitch', url: 'https://www.twitch.tv/', host: 'twitch.tv' },
   { id: 'chatgpt', name: 'ChatGPT', url: 'https://chatgpt.com/', host: 'chatgpt.com' },
   { id: 'claude', name: 'Claude', url: 'https://claude.ai/', host: 'claude.ai' }
 ]

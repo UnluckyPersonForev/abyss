@@ -9,7 +9,7 @@ A fast, private, gamer-styled web browser for Windows, built on Chromium (Electr
 - **Read aloud** — any page, with Windows voices (free, offline)
 - **Chrome extensions (beta)** — Add to Abyss from the Chrome Web Store
 - **Side by side** — two tabs in one window; **Shift+click** a link to peek at it
-- **Side apps** — WhatsApp, Telegram, Discord, Spotify and more docked on the right, still playing when closed
+- **Side apps** — WhatsApp, Telegram, Discord, Spotify, Twitch and more docked on the right, still playing when closed
 - **Sound per tab** — volume up to 600 % and a 3-band EQ
 - **Video over games** — always-on-top mini player with click-through (Ctrl+Alt+V)
 - **Game Hub** — your Steam/Epic/GOG games with Play, free-to-keep games, wishlist price alerts, deals, most wished-for upcoming games; no sponsored entries
