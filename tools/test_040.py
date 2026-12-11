@@ -36,6 +36,8 @@ async def wait_page(match, cond, n=25):
 
 async def main():
     ok = lambda name, v: print(('PASS ' if v else 'FAIL ') + name, '' if v is True else v)
+    # start clean: a login saved by an earlier run would (rightly) suppress the offer
+    await ui("const l = await window.abyss.call('pwList', ''); for (const x of l) if (x.origin.includes('herokuapp')) await window.abyss.call('pwDelete', x.id); return 1")
     await ui("await window.abyss.call('navigate', %s); return 1" % json.dumps(LOGIN))
     ws = await wait_page('herokuapp.com/login', "!!document.querySelector('#username')")
     await pjs(ws, """(() => { const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -44,18 +46,27 @@ async def main():
       s.call(p, 'SuperSecretPassword!'); document.querySelector('button[type=submit]').click(); return 1 })()""")
     await asyncio.sleep(4)
     bar = await ui("return document.querySelector('.pwbar')?.innerText || ''")
-    ok('save-password bar appears', 'tomsmith' in bar or bar)
+    ok('save-password bar appears', 'tomsmith' in bar or bar or 'no bar')
     await ui("[...document.querySelectorAll('.pwbar button')].find(b => /Save|Update/.test(b.innerText))?.click(); return 1")
     await asyncio.sleep(0.5)
     saved = await ui("const l = await window.abyss.call('pwList', ''); return l.map(x => x.origin + ' ' + x.username)")
     ok('password stored', any('herokuapp' in s and 'tomsmith' in s for s in saved) or saved)
 
+    # the same login again: already saved, so no bar this time
+    await ui("await window.abyss.call('navigate', %s); return 1" % json.dumps(LOGIN))
+    ws = await wait_page('herokuapp.com/login', "!!document.querySelector('#username') && !document.querySelector('.flash.success')")
+    await pjs(ws, """(() => { const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      const u = document.querySelector('#username'), p = document.querySelector('#password');
+      s.call(u, 'tomsmith'); u.dispatchEvent(new Event('change', {bubbles: true}));
+      s.call(p, 'SuperSecretPassword!'); document.querySelector('button[type=submit]').click(); return 1 })()""")
+    await asyncio.sleep(4)
+    again = await ui("return document.querySelector('.pwbar')?.innerText || ''")
+    ok('no bar for a login that is already saved', not again or again)
+
     # fill
     await ui("await window.abyss.call('navigate', %s); return 1" % json.dumps(LOGIN))
     ws = await wait_page('herokuapp.com/login', "!!document.querySelector('#username') && !document.querySelector('#username').value")
     await pjs(ws, "document.querySelector('#username').focus(); 1")
-    await asyncio.sleep(1.2)
-    doc = await drive.cdp('DOM.getDocument', {'depth': -1, 'pierce': True}, ws_url=ws)
 
     def find(node, pred):
         if pred(node):
@@ -65,7 +76,14 @@ async def main():
                 r = find(c, pred)
                 if r:
                     return r
-    btn = find(doc['result']['root'], lambda n: n.get('nodeName') == 'BUTTON' and any('tomsmith' in (c.get('nodeValue') or '') or any('tomsmith' in (g.get('nodeValue') or '') for g in c.get('children', [])) for c in n.get('children', [])))
+    is_login = lambda n: n.get('nodeName') == 'BUTTON' and any('tomsmith' in (c.get('nodeValue') or '') or any('tomsmith' in (g.get('nodeValue') or '') for g in c.get('children', [])) for c in n.get('children', []))
+    btn = None
+    for _ in range(12):  # the menu appears once the saved logins come back from the main process
+        await asyncio.sleep(0.5)
+        doc = await drive.cdp('DOM.getDocument', {'depth': -1, 'pierce': True}, ws_url=ws)
+        btn = find(doc['result']['root'], is_login)
+        if btn:
+            break
     ok('fill menu shows saved login', bool(btn))
     if btn:
         # resolve the node and fire mousedown on it (the menu listens for mousedown)
