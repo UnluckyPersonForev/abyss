@@ -16,6 +16,7 @@ export const on = window.abyss.on
 
 export type Stats = ControlStats & { game: string | null }
 export type { BrowserState, DownloadInfo, PermissionAsk, Settings, Suggestion, TabInfo, VpnServer, VpnState }
+export type { AudioFx, DockState, PeekInfo } from '../../shared/types'
 
 export const isInternal = (url: string) => url.startsWith('abyss://')
 

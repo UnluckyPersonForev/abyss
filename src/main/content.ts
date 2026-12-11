@@ -4,6 +4,7 @@ import type { WebContents } from 'electron'
 export interface PageContent { title: string; url: string; text: string; kind: 'page' | 'video transcript'; lang?: string }
 
 const MAX = 60000
+const MAX_TRANSCRIPT = 200000 // ~50k tokens: a 2–3 hour video
 
 // Prefer the article / main region, skip navigation, menus, footers and hidden elements.
 const READABLE = `(() => {
@@ -22,17 +23,40 @@ export async function readable(wc: WebContents): Promise<PageContent> {
 
 export const isVideo = (url: string) => /^https:\/\/(www\.|m\.)?youtube\.com\/(watch|shorts\/)/i.test(url) || /^https:\/\/youtu\.be\//i.test(url)
 
-// YouTube (Dec 2026): caption files and the transcript API now need an anti-bot token, so we take
-// what the page can give: an open transcript panel (the user clicked "Show transcript"), a caption file
-// if it still answers, otherwise title + description of THIS video (matched by id — the player can
-// hold a stale response after in-page navigation). Gemini gets the video link and watches it itself.
+// YouTube (Dec 2026): caption files and the transcript API now need an anti-bot token, so we do what
+// the user would: press "Show transcript" under the video, read the lines, close the panel again.
+// Fallbacks: a caption file if it still answers, then title + description of THIS video (matched by
+// id — the player can hold a stale response after in-page navigation). Gemini watches the link itself.
 const TRANSCRIPT = `(async () => {
   const vid = new URLSearchParams(location.search).get('v') || location.pathname.split('/').pop()
-  const panelSegs = [...document.querySelectorAll('ytd-transcript-segment-renderer')]
-  if (panelSegs.length) {
-    const text = panelSegs.map(s => s.innerText.replace(/\\s+/g, ' ').trim()).join('\\n')
-    if (text.length > 50) return { text, lang: '', how: 'transcript', vid }
+  const SEG = 'transcript-segment-view-model, ytd-transcript-segment-renderer'
+  const read = () => [...document.querySelectorAll(SEG)].map(s => {
+    const ts = s.querySelector('.ytwTranscriptSegmentViewModelTimestamp, .segment-timestamp')
+    const tx = s.querySelector('.ytAttributedStringHost, .segment-text')
+    return ((ts ? ts.innerText.trim() + ' ' : '') + (tx ? tx.innerText : s.innerText)).replace(/\\s+/g, ' ').trim()
+  }).join('\\n')
+  let text = read()
+  if (text.length < 50) {
+    const btn = document.querySelector('ytd-video-description-transcript-section-renderer button')
+    if (btn) {
+      btn.click()
+      // wait until the lines stop arriving (long videos load in a few batches)
+      let last = -1
+      for (let i = 0; i < 30; i++) {
+        await new Promise(r => setTimeout(r, 400))
+        const n = document.querySelectorAll(SEG).length
+        if (n > 0 && n === last) break
+        last = n
+      }
+      text = read()
+      const seg = document.querySelector(SEG)
+      const panel = seg && seg.closest('ytd-engagement-panel-section-list-renderer')
+      const close = panel && panel.querySelector('#visibility-button button')
+      if (close) close.click()
+      else if (panel) panel.setAttribute('visibility', 'ENGAGEMENT_PANEL_VISIBILITY_HIDDEN')
+    }
   }
+  if (text.length > 50) return { text, lang: '', how: 'transcript', vid }
   const player = document.getElementById('movie_player')
   const cands = [player && player.getPlayerResponse && player.getPlayerResponse(), window.ytInitialPlayerResponse]
   const resp = cands.find(r => r && r.videoDetails && r.videoDetails.videoId === vid) || {}
@@ -57,5 +81,5 @@ const TRANSCRIPT = `(async () => {
 export async function videoTranscript(wc: WebContents): Promise<PageContent & { how: string; hasCaptions?: boolean }> {
   const r = (await wc.executeJavaScript(TRANSCRIPT, true).catch(() => null)) as { text: string; lang: string; how: string; hasCaptions?: boolean } | null
   const title = wc.getTitle().replace(/ - YouTube$/, '').replace(/^\(\d+\)\s*/, '')
-  return { title, url: wc.getURL(), text: (r?.text ?? '').slice(0, MAX), kind: 'video transcript', lang: r?.lang, how: r?.how ?? 'none', hasCaptions: r?.hasCaptions }
+  return { title, url: wc.getURL(), text: (r?.text ?? '').slice(0, MAX_TRANSCRIPT), kind: 'video transcript', lang: r?.lang, how: r?.how ?? 'none', hasCaptions: r?.hasCaptions }
 }

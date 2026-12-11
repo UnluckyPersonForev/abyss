@@ -115,3 +115,48 @@ addEventListener('focusin', (e) => {
 addEventListener('mousedown', (e) => { if (menu && !(e.target as Element)?.closest?.('abyss-autofill')) closeMenu() }, true)
 addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Escape' || (e as KeyboardEvent).key === 'Tab') closeMenu() }, true)
 addEventListener('scroll', closeMenu, true)
+
+// ---------- link peek: Shift+click a link opens a preview over the page ----------
+addEventListener('click', (e) => {
+  if (!e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.button !== 0) return
+  const a = (e.target as HTMLElement)?.closest?.('a[href]') as HTMLAnchorElement | null
+  if (!a || !/^https?:/i.test(a.href)) return
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  ipcRenderer.send('abyss-peek', a.href)
+}, true)
+
+// ---------- video over games: a bar that shows on hover in the always-on-top mini player ----------
+let miniBar: HTMLElement | null = null
+const raise = () => { if (miniBar?.isConnected) { try { miniBar.hidePopover(); miniBar.showPopover() } catch { /* not a popover */ } } }
+ipcRenderer.on('abyss-mini', (_e, on: boolean) => {
+  miniBar?.remove()
+  miniBar = null
+  if (!on || window !== window.top) return
+  const bar = document.createElement('div')
+  bar.setAttribute('popover', 'manual')
+  bar.style.cssText = 'all:initial;position:fixed;inset:0 0 auto 0;margin:0;width:100%;height:36px;box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:0 8px;' +
+    'background:linear-gradient(#000d,#0000);color:#fff;font:600 12px system-ui,sans-serif;opacity:1;transition:opacity .25s;border:0;-webkit-app-region:drag;cursor:move'
+  const label = document.createElement('span')
+  label.textContent = '⠿ Abyss mini player'
+  label.style.cssText = 'all:initial;color:#fffc;font:600 12px system-ui,sans-serif;flex:1;white-space:nowrap;overflow:hidden'
+  const btn = (text: string, title: string, cmd: string) => {
+    const b = document.createElement('button')
+    b.textContent = text
+    b.title = title
+    b.style.cssText = 'all:initial;-webkit-app-region:no-drag;cursor:pointer;color:#fff;font:600 12px system-ui,sans-serif;padding:4px 9px;border-radius:7px;background:#ffffff26'
+    b.addEventListener('click', (ev) => { ev.stopPropagation(); ipcRenderer.send('abyss-mini-cmd', cmd) })
+    return b
+  }
+  const through = btn('Click-through', 'Let clicks pass to the game. Ctrl+Alt+V turns it back off.', 'through')
+  bar.append(label, btn('◐', 'Opacity', 'opacity'), through, btn('↩', 'Back to the tab', 'back'), btn('✕', 'Close', 'close'))
+  document.documentElement.append(bar)
+  miniBar = bar
+  raise()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const show = () => { bar.style.opacity = '1'; clearTimeout(timer); timer = setTimeout(() => { bar.style.opacity = '0' }, 2000) }
+  show()
+  addEventListener('mousemove', () => { if (miniBar === bar) show() }, true)
+  ipcRenderer.on('abyss-mini-through', (_ev, v: boolean) => { through.textContent = v ? 'Click-through on' : 'Click-through' })
+})
+document.addEventListener('fullscreenchange', raise) // the fullscreen player would otherwise cover the bar

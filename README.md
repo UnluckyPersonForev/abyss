@@ -8,6 +8,10 @@ A fast, private, gamer-styled web browser for Windows, built on Chromium (Electr
 - **AI** — `Ctrl+Shift+A` sends a screenshot of the tab to a side panel; one-click summarize page / YouTube video, compare tabs (Claude with your API key, or free Gemini)
 - **Read aloud** — any page, with Windows voices (free, offline)
 - **Chrome extensions (beta)** — Add to Abyss from the Chrome Web Store
+- **Side by side** — two tabs in one window; **Shift+click** a link to peek at it
+- **Side apps** — WhatsApp, Telegram, Discord, Spotify and more docked on the right, still playing when closed
+- **Sound per tab** — volume up to 600 % and a 3-band EQ
+- **Video over games** — always-on-top mini player with click-through (Ctrl+Alt+V)
 - **Accounts** — sign each into a Google account; Incognito and Guest tabs from the ＋ ▾ menu
 - **Passwords** — saves and fills logins (Windows-encrypted), imports Chrome's CSV export
 - **Auto-archive** — tabs unused for 12 hours are filed away, searchable and restorable

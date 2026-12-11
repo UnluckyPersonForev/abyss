@@ -79,7 +79,7 @@ export default function Sidebar({ state, collapsed, stats, vpn, renameSpace, onR
         {normal.map((t, i) => (
           <div
             key={t.id}
-            className={'tab' + (t.id === state.activeId ? ' active' : '') + (t.sleeping ? ' asleep' : '') + (over === i ? ' over' : '')}
+            className={'tab' + (t.id === state.activeId ? ' active' : '') + (state.split?.includes(t.id) ? ' paired' : '') + (t.sleeping ? ' asleep' : '') + (over === i ? ' over' : '')}
             draggable
             onDragStart={() => setDrag(t.id)}
             onDragOver={(e) => { e.preventDefault(); setOver(i) }}

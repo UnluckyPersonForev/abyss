@@ -220,6 +220,12 @@ export default function SettingsPanel({ settings, update, state }: { settings: S
       <h3>Updates</h3>
       <Updates u={update} />
 
+      <h3>Side apps</h3>
+      <div className="ctl-row">
+        <div><b>Show the side apps rail</b><p className="muted">WhatsApp, Telegram, Discord, Spotify and more on the right edge. An app keeps running when you close its panel, so music keeps playing; right-click its icon to quit it.</p></div>
+        <Toggle on={settings.appRail} onChange={(v) => call('setSettings', { appRail: v })} />
+      </div>
+
       <h3>Extensions <span className="beta">beta</span></h3>
       <Extensions />
 
@@ -242,7 +248,7 @@ export default function SettingsPanel({ settings, update, state }: { settings: S
 
       <h3>Keyboard</h3>
       <ul className="keys">
-        {[['Ctrl+K', 'Command bar'], ['Ctrl+Shift+N', 'New Incognito tab'], ['Ctrl+Shift+A', 'Ask AI about this tab'], ['Ctrl+T / Ctrl+W', 'New / close tab'], ['Ctrl+Shift+T', 'Reopen closed tab'], ['Ctrl+L', 'Address bar'], ['Ctrl+Tab', 'Next tab'], ['Ctrl+1…9', 'Go to tab'], ['Ctrl+F', 'Find in page'], ['Ctrl+Shift+G', 'Abyss Control'], ['Ctrl+D', 'Bookmark'], ['Ctrl+H / Ctrl+J', 'History / Downloads'], ['F11 / F12', 'Fullscreen / DevTools']].map(([k, v]) => (
+        {[['Ctrl+K', 'Command bar'], ['Ctrl+Shift+N', 'New Incognito tab'], ['Ctrl+Shift+A', 'Ask AI about this tab'], ['Ctrl+T / Ctrl+W', 'New / close tab'], ['Ctrl+Shift+T', 'Reopen closed tab'], ['Ctrl+L', 'Address bar'], ['Ctrl+Tab', 'Next tab'], ['Ctrl+1…9', 'Go to tab'], ['Ctrl+F', 'Find in page'], ['Shift+click a link', 'Peek at it'], ['Ctrl+Alt+V', 'Mini player: click-through on/off'], ['Ctrl+Shift+G', 'Abyss Control'], ['Ctrl+D', 'Bookmark'], ['Ctrl+H / Ctrl+J', 'History / Downloads'], ['F11 / F12', 'Fullscreen / DevTools']].map(([k, v]) => (
           <li key={k}><kbd>{k}</kbd><span>{v}</span></li>
         ))}
       </ul>

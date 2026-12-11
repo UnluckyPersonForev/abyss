@@ -77,7 +77,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach }: {
       return
     }
     if (d.how === 'description') {
-      setMsgs((m) => [...m, { role: 'ai', text: '_YouTube no longer gives out transcripts automatically. For a full summary, open **…more → Show transcript** under the video and press Summarize video again — or switch to **Gemini**, which watches the video itself. Summarizing from the title and description for now._' }])
+      setMsgs((m) => [...m, { role: 'ai', text: '_This video has no transcript, so the summary comes from its title and description only. Switch to **Gemini** to have the video itself watched._' }])
       if (!d.text) throw new Error('This video has no description either.')
     }
     await send(ask + (d.how === 'description' ? ' Only the title and description are available, so say so and keep it short.' : ''), { docs: [d], label: 'Summarize this video: ' + d.title })

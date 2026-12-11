@@ -73,7 +73,7 @@ export default function TabStrip({ state, renameSpace, onRenamed, holdOverlay, o
         {tabs.map((t, i) => (
           <div
             key={t.id}
-            className={'ttab nodrag' + (t.id === state.activeId ? ' active' : '') + (t.pinned ? ' pinned' : '') + (t.sleeping ? ' asleep' : '') + (over === i ? ' over' : '') + (t.identity === 'incognito' || t.identity === 'guest' ? ' private ' + t.identity : '')}
+            className={'ttab nodrag' + (t.id === state.activeId ? ' active' : '') + (state.split?.includes(t.id) ? ' paired' : '') + (t.pinned ? ' pinned' : '') + (t.sleeping ? ' asleep' : '') + (over === i ? ' over' : '') + (t.identity === 'incognito' || t.identity === 'guest' ? ' private ' + t.identity : '')}
             style={{ ['--acct' as any]: multi ? state.accounts.find((a) => a.id === t.identity)?.color : undefined }}
             draggable
             onDragStart={() => setDrag(t.id)}

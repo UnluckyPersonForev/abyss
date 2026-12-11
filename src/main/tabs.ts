@@ -1,7 +1,7 @@
 // A tab owns at most one WebContentsView. Sleeping tabs have no view at all (0 MB) and keep
 // their back/forward history + scroll position so they wake up where they were.
 import { WebContentsView, Session, NavigationEntry } from 'electron'
-import type { TabInfo } from '../shared/types'
+import type { AudioFx, TabInfo } from '../shared/types'
 import { prepareLoad, releaseIdentity } from './identity'
 
 export const NEWTAB = 'abyss://newtab'
@@ -26,6 +26,8 @@ export class Tab {
   loading = false
   blocked = 0
   zoom = 1
+  fx: AudioFx = { gain: 1, bass: 0, mid: 0, treble: 0 }
+  popped = false // in the video-over-games window
   lastActive = Date.now()
   private saved: { entries: NavigationEntry[]; index: number; scroll: [number, number] } | null = null
 
@@ -154,7 +156,9 @@ export class Tab {
       sleeping: this.sleeping,
       pinned: this.pinned,
       blocked: this.blocked,
-      zoom: this.zoom
+      zoom: this.zoom,
+      fx: this.fx,
+      popped: this.popped
     }
   }
 }

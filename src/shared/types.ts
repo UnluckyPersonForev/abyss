@@ -17,7 +17,15 @@ export interface TabInfo {
   pinned: boolean
   blocked: number // ads/trackers blocked on the current page
   zoom: number
+  fx: AudioFx // volume boost + EQ
+  popped?: boolean // playing in the video-over-games mini player
 }
+
+export interface AudioFx { gain: number; bass: number; mid: number; treble: number } // gain 0–6, bands in dB
+
+export interface DockState { open: string | null; wide: boolean; running: string[]; audible: string[] }
+
+export interface PeekInfo { url: string; title: string; loading: boolean; shot?: string }
 
 export interface Space {
   id: string
@@ -102,6 +110,7 @@ export interface Settings {
   adblock: boolean
   allowlist: string[]
   limits: Limits
+  appRail: boolean // side apps rail (WhatsApp, Discord, Spotify…)
 }
 
 export interface DownloadInfo {
@@ -135,4 +144,5 @@ export interface BrowserState {
   accounts: Account[]
   privateVpn: boolean
   fullscreen: boolean
+  split: [number, number] | null // tab ids shown side by side
 }

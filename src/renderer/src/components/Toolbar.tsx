@@ -87,6 +87,7 @@ export default function Toolbar({ tab, addressRef, settings, vpn, stats, panel, 
   const vpnText = vpn.status === 'on' ? (vpn.serverLabel?.split(',')[0] ?? 'On') : vpn.status === 'connecting' ? 'Connecting…' : vpn.status === 'error' ? 'Problem' : 'Off'
   const gaming = !!stats?.game && settings.limits.gameMode
 
+  const fxOn = !!tab?.fx && (tab.fx.gain !== 1 || !!tab.fx.bass || !!tab.fx.mid || !!tab.fx.treble)
   return (
     <header className="toolbar drag">
       <div className="nav nodrag">
@@ -167,6 +168,17 @@ export default function Toolbar({ tab, addressRef, settings, vpn, stats, panel, 
           >
             <Icon name="download" size={15} />
             <b>{update.state === 'ready' ? 'Restart to update' : update.state === 'downloading' ? `Updating ${update.percent ?? 0}%` : `Update ${update.version}`}</b>
+          </button>
+        )}
+        {state.split && tab && state.split.includes(tab.id) && (
+          <span className="split-chip">
+            <button className="chip" title="Swap sides" onClick={() => call('swapSplit')}><Icon name="columns" size={14} /> Side by side</button>
+            <button className="chip" title="Exit side by side" onClick={() => call('unsplit')}><Icon name="x" size={12} /></button>
+          </span>
+        )}
+        {tab && !isInternal(tab.url) && (tab.audible || fxOn || panel === 'sound') && (
+          <button className={'tool' + (panel === 'sound' ? ' open' : '') + (fxOn ? ' fx-on' : '')} title="Sound: volume boost and EQ for this tab" onClick={() => togglePanel('sound')}>
+            <Icon name="sound" />
           </button>
         )}
         <button className={'pill ai' + (panel === 'ai' ? ' open' : '')} title="AI — press Ctrl+Shift+A to ask about what's on this tab" onClick={() => togglePanel('ai')}>

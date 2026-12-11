@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { call, on, isInternal, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Stats, type TabInfo, type VpnState } from './api'
+import { call, on, isInternal, type DockState, type PeekInfo, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Stats, type TabInfo, type VpnState } from './api'
 import { applyTheme, themeById } from './themes'
 import { setSounds, sfx } from './sounds'
 import Sidebar from './components/Sidebar'
@@ -22,11 +22,15 @@ import HistoryPanel from './panels/HistoryPanel'
 import SettingsPanel from './panels/SettingsPanel'
 import AiPanel, { type AiAttach, type AiMsg } from './panels/AiPanel'
 import type { UpdateState } from './panels/SettingsPanel'
+import SoundPanel from './panels/SoundPanel'
+import AppRail, { DockSlot } from './components/AppRail'
+import PeekFrame from './components/PeekFrame'
+import { Icon } from './components/Icon'
 
-export type PanelId = 'control' | 'shields' | 'vpn' | 'downloads' | 'history' | 'settings' | 'ai' | 'passwords' | 'archive' | null
+export type PanelId = 'control' | 'shields' | 'vpn' | 'downloads' | 'history' | 'settings' | 'ai' | 'passwords' | 'archive' | 'sound' | null
 
 export default function App() {
-  const [state, setState] = useState<BrowserState>({ tabs: [], activeId: null, spaces: [], activeSpace: 'main', accounts: [], privateVpn: false, fullscreen: false })
+  const [state, setState] = useState<BrowserState>({ tabs: [], activeId: null, spaces: [], activeSpace: 'main', accounts: [], privateVpn: false, fullscreen: false, split: null })
   const [settings, setSettings] = useState<Settings | null>(null)
   const [stats, setStats] = useState<Stats | null>(null)
   const [vpn, setVpn] = useState<VpnState>({ provider: 'none', linked: false, status: 'off' })
@@ -35,7 +39,10 @@ export default function App() {
   const [panel, setPanel] = useState<PanelId>(null)
   const [palette, setPalette] = useState(false)
   const [find, setFind] = useState(false)
-  const [shot, setShot] = useState<string | null>(null)
+  const [shot, setShot] = useState<string | string[] | null>(null)
+  const [dock, setDock] = useState<DockState>({ open: null, wide: false, running: [], audible: [] })
+  const [peek, setPeek] = useState<PeekInfo | null>(null)
+  const [contentW, setContentW] = useState(800)
   const [overlayReq, setOverlayReq] = useState(0) // number of UI layers that need the page hidden
   const [renameSpace, setRenameSpace] = useState<string | null>(null)
   const [aiMsgs, setAiMsgs] = useState<AiMsg[]>([])
@@ -56,6 +63,8 @@ export default function App() {
       on('update', setUpdate),
       on('pw-offer', (o: PwOffer) => setPwOffer(o)),
       on('downloads', setDownloads),
+      on('dock', setDock),
+      on('peek', (p: PeekInfo | null) => setPeek((prev) => (p ? { ...p, shot: p.shot ?? prev?.shot } : null))),
       on('permission', (p: PermissionAsk) => setPerms((l) => [...l, p])),
       on('ai-attach', (a: AiAttach) => { sfx.sonar(); setAiAttach(a); setPanel('ai') }),
       on('command', (cmd: string) => {
@@ -67,6 +76,7 @@ export default function App() {
         else if (cmd === 'passwords') setPanel('passwords')
         else if (cmd === 'read-aloud') readActiveTab().catch(() => {})
         else if (cmd === 'archive') setPanel('archive')
+        else if (cmd === 'sound') setPanel('sound')
         else if (cmd === 'control') setPanel((p) => (p === 'control' ? null : 'control'))
         else if (cmd === 'toggle-sidebar') call('setSettings', { sidebarCollapsed: !settingsRef.current?.sidebarCollapsed })
         else if (cmd === 'downloads-started') sfx.on()
@@ -98,6 +108,7 @@ export default function App() {
     const push = () => {
       const r = el.getBoundingClientRect()
       call('setContentBounds', { x: r.left, y: r.top, width: r.width, height: r.height })
+      setContentW(r.width)
     }
     const ro = new ResizeObserver(push)
     ro.observe(el)
@@ -110,13 +121,14 @@ export default function App() {
   const needOverlay = palette || overlayReq > 0
   useEffect(() => {
     let live = true
-    call<string | null>('setOverlay', needOverlay).then((s) => { if (live && needOverlay) setShot(s) })
+    call<string | string[] | null>('setOverlay', needOverlay).then((s) => { if (live && needOverlay) setShot(s) })
     if (!needOverlay) setShot(null)
     return () => { live = false }
   }, [needOverlay])
   const holdOverlay = useCallback((on: boolean) => setOverlayReq((n) => Math.max(0, n + (on ? 1 : -1))), [])
 
   const active = state.tabs.find((t) => t.id === state.activeId) ?? null
+  const splitPair = state.split && active && state.split.includes(active.id) && !state.fullscreen ? state.split : null
   const togglePanel = (p: PanelId) => { sfx.click(); setPanel((cur) => (cur === p ? null : p)) }
 
   if (!settings) return <div className="boot" />
@@ -164,7 +176,22 @@ export default function App() {
                 <button className="btn primary" onClick={() => call('reload')}>Wake up</button>
               </div>
             )}
-            {shot && <img className="shot" src={shot} alt="" />}
+            {splitPair && !peek && (
+              <div className="split-frames">
+                {splitPair.map((id) => <div key={id} className={'split-frame' + (id === active?.id ? ' on' : '')} />)}
+              </div>
+            )}
+            {active?.popped && (
+              <div className="sleeping">
+                <Icon name="game" size={30} />
+                <p>This video is playing over your games.</p>
+                <button className="btn primary" onClick={() => call('miniBack')}>Bring it back</button>
+              </div>
+            )}
+            {shot && (Array.isArray(shot)
+              ? <div className="shots2">{shot.map((s, i) => <img key={i} className="shot" src={s} alt="" />)}</div>
+              : <img className="shot" src={shot} alt="" />)}
+            {peek && <PeekFrame peek={peek} width={contentW} />}
           </div>
           {panel && (
             <aside className="panel">
@@ -176,10 +203,13 @@ export default function App() {
               {panel === 'settings' && <SettingsPanel settings={settings} update={update} state={state} />}
               {panel === 'passwords' && <PasswordsPanel settings={settings} />}
               {panel === 'archive' && <ArchivePanel settings={settings} />}
+              {panel === 'sound' && <SoundPanel tab={active} />}
               {panel === 'ai' && <AiPanel msgs={aiMsgs} setMsgs={setAiMsgs} attach={aiAttach} setAttach={setAiAttach} />}
               <button className="panel-close" title="Close panel" onClick={() => setPanel(null)}>✕</button>
             </aside>
           )}
+          <DockSlot dock={dock} />
+          {settings.appRail && !state.fullscreen && <AppRail dock={dock} />}
         </div>
       </main>
       {palette && (

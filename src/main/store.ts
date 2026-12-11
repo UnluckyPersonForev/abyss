@@ -204,6 +204,7 @@ export const defaultSettings: Settings = {
   offerPasswords: true,
   searchEngine: 'duckduckgo',
   adblock: true,
+  appRail: true,
   allowlist: [],
   limits: {
     ramOn: false, ramMB: 4096,

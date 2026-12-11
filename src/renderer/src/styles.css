@@ -626,3 +626,49 @@ browser-action-list.ext-actions::part(badge) { font: 600 9px var(--mono); }
 .beta { font: 600 9px var(--mono); letter-spacing: .08em; padding: 1px 5px; border-radius: 5px; background: var(--accent-2); color: #050810; vertical-align: 2px; margin-left: 4px; }
 .exts .btn { display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 4px; }
 .exts img { width: 18px; height: 18px; }
+
+/* ---------- split view ---------- */
+.split-frames { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; background: var(--bg); pointer-events: none; }
+.split-frame { border-radius: 4px; background: var(--bg-2); box-shadow: inset 0 0 0 2px var(--line); }
+.split-frame.on { box-shadow: inset 0 0 0 2px var(--accent); }
+.shots2 { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.shots2 .shot { position: static; }
+.split-chip { display: inline-flex; gap: 2px; }
+.split-chip .chip { display: inline-flex; align-items: center; gap: 5px; }
+.ttab.paired::after, .tab.paired::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 2px; height: 2px; border-radius: 2px; background: var(--accent-2); opacity: .8; }
+.tool.fx-on { color: var(--accent); }
+
+/* ---------- link peek ---------- */
+.peek { position: absolute; inset: 0; z-index: 5; }
+.peek .peek-shot { filter: brightness(.35) blur(3px) saturate(.7); }
+.peek-head { position: absolute; top: 10px; height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 8px 30px #0008; }
+.peek-head > .ico { color: var(--accent); flex: none; }
+.peek-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.peek-title b, .peek-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.peek-head .btn { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.peek-card { position: absolute; top: 56px; bottom: 14px; border-radius: 12px; background: #fff; box-shadow: 0 20px 60px #000a; }
+
+/* ---------- side apps ---------- */
+.app-rail { width: 44px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); overflow-y: auto; scrollbar-width: none; }
+.rail-app { position: relative; width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 10px; transition: background .15s; }
+.rail-app img { width: 20px; height: 20px; border-radius: 4px; filter: grayscale(.4) opacity(.85); transition: filter .15s; }
+.rail-app:hover { background: var(--bg-2); }
+.rail-app:hover img, .rail-app.running img, .rail-app.open img { filter: none; }
+.rail-app.running::before { content: ''; position: absolute; left: -5px; top: 12px; width: 3px; height: 10px; border-radius: 2px; background: var(--muted); }
+.rail-app.open { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.rail-app.open::before { background: var(--accent); top: 8px; height: 18px; }
+.rail-sound { position: absolute; right: 2px; bottom: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--panel); animation: pulse 1.2s infinite; }
+.dock-slot { width: 400px; flex: none; display: grid; place-items: center; border-radius: var(--radius); background: var(--bg-2); border: 1px solid var(--line); overflow: hidden; }
+.dock-slot.wide { width: 720px; }
+
+/* ---------- sound ---------- */
+.sound .vol, .sound .eq-band { display: grid; grid-template-columns: 1fr 64px; align-items: center; gap: 10px; }
+.sound .eq-band { grid-template-columns: 56px 1fr 64px; margin: 6px 0; }
+.sound input[type=range] { width: 100%; accent-color: var(--accent); }
+.sound .mono { text-align: right; }
+.sound .boost { color: var(--accent-2); }
+.sound .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+.sound .btn.on { border-color: var(--accent); color: var(--accent); }
+.sound > .btn { margin-top: 12px; }
+.sound .warn { color: #fbbf24; margin-top: 10px; }
+.btn.small { padding: 4px 10px; font-size: 12px; }

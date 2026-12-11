@@ -5,7 +5,7 @@ import { injectBrowserAction } from 'electron-chrome-extensions/browser-action'
 // <browser-action-list>: extension buttons in the toolbar (Chrome extensions beta)
 injectBrowserAction()
 
-const CHANNELS = new Set(['state', 'tab', 'settings', 'stats', 'vpn', 'downloads', 'permission', 'find-result', 'command', 'bookmarked', 'ai-attach', 'ai-delta', 'update', 'pw-offer'])
+const CHANNELS = new Set(['state', 'tab', 'settings', 'stats', 'vpn', 'downloads', 'permission', 'find-result', 'command', 'bookmarked', 'ai-attach', 'ai-delta', 'update', 'pw-offer', 'dock', 'peek'])
 
 contextBridge.exposeInMainWorld('abyss', {
   call: (method: string, ...args: unknown[]) => ipcRenderer.invoke('abyss', method, ...args),

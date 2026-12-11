@@ -1,7 +1,7 @@
 // The browser window: UI view (React) underneath, the active tab's view on top of the content area.
 import {
   app, BaseWindow, WebContentsView, WebContents, Menu, MenuItem, clipboard, session, Session, shell,
-  ipcMain, Input, nativeTheme, dialog
+  ipcMain, Input, nativeTheme, dialog, screen, globalShortcut
 } from 'electron'
 import { join, parse } from 'path'
 import { existsSync, writeFileSync } from 'fs'
@@ -18,8 +18,10 @@ import * as google from './google'
 import * as passwords from './passwords'
 import * as content from './content'
 import * as ext from './extensions'
-import { CHROME_UA } from './identity'
-import { isPrivate, type Account, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Space } from '../shared/types'
+import * as audiofx from './audiofx'
+import { Dock } from './dock'
+import { CHROME_UA, prepareLoad, releaseIdentity } from './identity'
+import { isPrivate, type Account, type AudioFx, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Space } from '../shared/types'
 
 const ASK = new Set(['media', 'geolocation', 'notifications', 'midi', 'midiSysex', 'display-capture', 'hid', 'serial', 'usb', 'idle-detection', 'speaker-selection', 'window-management'])
 const ALWAYS = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock', 'keyboardLock', 'mediaKeySystem'])
@@ -40,6 +42,23 @@ interface SavedSession {
 }
 
 interface PasswordOffer { id: number; origin: string; username: string; password: string; kind: 'new' | 'update'; tabId: number }
+
+type Rect = { x: number; y: number; width: number; height: number }
+
+// Split view: two frames with a gap; each page sits 2 px inside its frame so the UI can outline the
+// focused one. The renderer draws the frames with the same numbers.
+const GAP = 8
+const EDGE = 2
+function splitRects(c: Rect): [Rect, Rect] {
+  const lw = Math.floor((c.width - GAP) / 2)
+  const f = (x: number, w: number) => ({ x: x + EDGE, y: c.y + EDGE, width: Math.max(1, w - EDGE * 2), height: Math.max(1, c.height - EDGE * 2) })
+  return [f(c.x, lw), f(c.x + lw + GAP, c.width - lw - GAP)]
+}
+// Link peek: a card over the dimmed page, under the 44 px header the UI draws (see PeekFrame).
+function peekRect(c: Rect): Rect {
+  const side = Math.round(Math.min(c.width * 0.07, 120))
+  return { x: c.x + side, y: c.y + 56, width: Math.max(1, c.width - side * 2), height: Math.max(1, c.height - 70) }
+}
 
 const COLORS = ['#22d3ee', '#e879f9', '#8b7cff', '#3ddc97', '#fbbf24', '#fb7185', '#60a5fa']
 const PRIVATE_NAMES: Record<string, string> = { incognito: 'Incognito', guest: 'Guest' }
@@ -68,6 +87,10 @@ export class Browser {
   pwOffers = new Map<number, PasswordOffer>()
   pwSeq = 1
   lastUser = new Map<number, { origin: string; username: string }>() // per webContents: username typed on an earlier step
+  split: [number, number] | null = null // tab ids side by side (left, right)
+  peek: { view: WebContentsView; tab: Tab } | null = null // Shift+click link preview
+  mini: { win: BaseWindow; tab: Tab; through: boolean } | null = null // video over games
+  dock!: Dock // side apps
 
   constructor() {
     this.settings = store.loadSettings()
@@ -114,6 +137,12 @@ export class Browser {
       selectTab: (wc) => { const t = this.tabOf(wc); if (t) this.activate(t.id) },
       removeTab: (wc) => { const t = this.tabOf(wc); if (t) this.close(t.id) }
     })
+    this.dock = new Dock(
+      this.win,
+      () => this.sessionFor(this.dockIdentity()),
+      (url) => { this.newTab(url) },
+      () => this.send('dock', this.dock.state())
+    )
     this.restore()
     this.registerIpc()
     this.registerPasswordIpc()
@@ -188,6 +217,7 @@ export class Browser {
   activate(id: number): void {
     const tab = this.tabs.find((t) => t.id === id)
     if (!tab) return
+    if (this.peek) this.closePeek(false)
     const prev = this.active
     if (prev && prev !== tab) prev.lastActive = Date.now()
     if (tab.spaceId !== this.activeSpace) this.activeSpace = tab.spaceId
@@ -200,15 +230,39 @@ export class Browser {
     this.save()
   }
 
+  /** Tabs on screen: the active one, or the split pair it belongs to. */
+  visibleTabs(): Tab[] {
+    const act = this.active
+    if (!act) return []
+    const pair = this.splitPair()
+    return pair && pair.includes(act) && !this.fullscreen ? pair : [act]
+  }
+
+  splitPair(): [Tab, Tab] | null {
+    if (!this.split) return null
+    const [a, b] = this.split.map((id) => this.tabs.find((t) => t.id === id))
+    if (!a || !b || a.spaceId !== b.spaceId || isInternal(a.url) || isInternal(b.url)) return null
+    return [a, b]
+  }
+
   showActive(): void {
     const cv = this.win.contentView
     const act = this.active
-    for (const t of this.tabs) if (t.view && t !== act && cv.children.includes(t.view)) cv.removeChildView(t.view)
-    if (act?.view && !this.overlay) {
-      if (!cv.children.includes(act.view)) cv.addChildView(act.view)
-      this.layoutTab()
-      if (!this.ui.webContents.isFocused()) act.view.webContents.focus()
-    } else if (act?.view && cv.children.includes(act.view)) cv.removeChildView(act.view)
+    const want = new Set<WebContentsView>()
+    if (!this.overlay) {
+      if (this.peek) want.add(this.peek.view)
+      else for (const t of this.visibleTabs()) {
+        if (t !== act && !t.view) t.ensureView() // a sleeping split partner wakes up
+        if (t.view && !t.popped) want.add(t.view)
+      }
+    }
+    for (const t of this.tabs) if (t.view && !want.has(t.view) && cv.children.includes(t.view)) cv.removeChildView(t.view)
+    if (this.peek && !want.has(this.peek.view) && cv.children.includes(this.peek.view)) cv.removeChildView(this.peek.view)
+    for (const v of want) if (!cv.children.includes(v)) cv.addChildView(v)
+    this.dock?.setHidden(this.overlay || this.fullscreen)
+    this.layoutTab()
+    const focus = this.peek?.view ?? act?.view
+    if (focus && want.has(focus) && !this.ui.webContents.isFocused()) focus.webContents.focus()
   }
 
   close(id: number): void {
@@ -218,6 +272,9 @@ export class Browser {
     if (!isInternal(tab.url) && !isPrivate(tab.identity)) this.closed.push({ spaceId: tab.spaceId, identity: tab.identity, url: tab.url, title: tab.title })
     if (this.closed.length > 25) this.closed.shift()
     const wasActive = this.active === tab
+    if (this.split?.includes(id)) this.split = null
+    if (this.peek?.tab === tab) this.closePeek(false)
+    if (this.mini?.tab === tab) this.endMini(false)
     if (tab.view) this.win.contentView.removeChildView(tab.view)
     tab.destroyView()
     this.tabs.splice(i, 1)
@@ -300,6 +357,12 @@ export class Browser {
 
   registerPasswordIpc(): void {
     const frameOrigin = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => passwords.originOf(e.senderFrame?.url ?? '')
+    ipcMain.on('abyss-peek', (e, url: string) => {
+      if (this.peek && e.sender === this.peek.view.webContents) { e.sender.loadURL(url).catch(() => {}); return }
+      const t = this.tabOf(e.sender)
+      if (t) this.openPeek(t, url)
+    })
+    ipcMain.on('abyss-mini-cmd', (e, cmd: string) => { if (this.mini && e.sender === this.mini.tab.wc) this.miniCmd(cmd) })
     ipcMain.on('abyss-pw-user', (e, username: string) => {
       const origin = frameOrigin(e)
       if (origin && typeof username === 'string') this.lastUser.set(e.sender.id, { origin, username: username.slice(0, 200) })
@@ -382,8 +445,12 @@ export class Browser {
     })
     wc.on('page-favicon-updated', (_e, icons) => { tab.favicon = icons[0]; this.pushTab(tab); this.save() })
     wc.on('audio-state-changed', (e) => { tab.audible = e.audible; this.pushTab(tab) })
-    wc.on('enter-html-full-screen', () => this.setFullscreen(true))
-    wc.on('leave-html-full-screen', () => this.setFullscreen(false))
+    // in the mini player the page goes fullscreen inside its little window only
+    wc.on('enter-html-full-screen', () => { if (!tab.popped) this.setFullscreen(true) })
+    wc.on('leave-html-full-screen', () => { if (!tab.popped) this.setFullscreen(false) })
+    // split view: clicking into the other half makes it the active tab
+    wc.on('focus', () => { if (this.active !== tab && this.visibleTabs().includes(tab)) this.activate(tab.id) })
+    wc.on('did-finish-load', () => { if (!audiofx.isFlat(tab.fx)) audiofx.apply(wc, tab.fx) })
     wc.on('found-in-page', (_e, r) => this.send('find-result', { active: r.activeMatchOrdinal, total: r.matches }))
     wc.on('zoom-changed', (_e, dir) => this.zoom(tab, dir === 'in' ? 1 : -1))
     wc.on('before-input-event', (e, input) => { if (this.shortcut(input, tab)) e.preventDefault() })
@@ -402,7 +469,7 @@ export class Browser {
   }
 
   sleepTab = async (t: Tab, mem: number) => {
-    if (t === this.active) return
+    if (t === this.active || t.popped || this.visibleTabs().includes(t)) return
     if (t.view && this.win.contentView.children.includes(t.view)) this.win.contentView.removeChildView(t.view)
     await t.sleep(mem)
     this.pushState()
@@ -416,29 +483,38 @@ export class Browser {
   }
 
   layoutTab(): void {
-    const v = this.active?.view
-    if (!v) return
+    const act = this.active
+    if (act?.popped) return // its page lives in the mini player window, which sizes it
     if (this.fullscreen) {
       const b = this.win.getContentBounds()
-      v.setBounds({ x: 0, y: 0, width: b.width, height: b.height })
-    } else v.setBounds(this.content)
+      act?.view?.setBounds({ x: 0, y: 0, width: b.width, height: b.height })
+      return
+    }
+    if (this.peek) return this.peek.view.setBounds(peekRect(this.content))
+    const vis = this.visibleTabs()
+    if (vis.length === 2) {
+      const [l, r] = splitRects(this.content)
+      vis[0].view?.setBounds(l)
+      vis[1].view?.setBounds(r)
+    } else act?.view?.setBounds(this.content)
   }
 
   setFullscreen(on: boolean): void {
     this.fullscreen = on
     this.win.setFullScreen(on)
-    setTimeout(() => this.layoutTab(), 50)
+    setTimeout(() => this.showActive(), 50)
     this.pushState()
   }
 
   // While a UI overlay (palette, panels) is open the page view is hidden and replaced by a
   // screenshot, so the overlay can draw over the "page".
-  async setOverlay(on: boolean): Promise<string | null> {
-    let shot: string | null = null
-    const v = this.active?.view
-    if (on && v && !this.overlay) {
+  async setOverlay(on: boolean): Promise<string | string[] | null> {
+    let shot: string | string[] | null = null
+    const vis = this.peek ? [] : this.visibleTabs().filter((t) => t.view && !t.popped)
+    if (on && vis.length && !this.overlay) {
       try {
-        shot = (await v.webContents.capturePage()).toDataURL()
+        const shots = await Promise.all(vis.map(async (t) => (await t.view!.webContents.capturePage()).toDataURL()))
+        shot = shots.length === 2 ? shots : shots[0]
       } catch { /* blank */ }
     }
     this.overlay = on
@@ -511,6 +587,8 @@ export class Browser {
     if (p.linkURL) {
       items.push(
         { label: 'Open link in new tab', click: () => this.newTab(p.linkURL, { background: true, after: tab, identity: tab.identity }) },
+        { label: 'Peek link (Shift+click)', click: () => this.openPeek(tab, p.linkURL) },
+        { label: 'Open link side by side', click: () => { const n = this.newTab(p.linkURL, { background: true, after: tab, identity: tab.identity }); this.splitWith(tab.id, n.id) } },
         { label: 'Open link in Incognito tab', click: () => this.newTab(p.linkURL, { after: tab, identity: 'incognito' }) },
         ...this.accounts.filter((a) => a.id !== tab.identity).map((a) => ({ label: `Open link as “${a.name}”`, click: () => this.newTab(p.linkURL, { background: true, after: tab, identity: a.id }) })),
         ...this.spaces.filter((s) => s.id !== tab.spaceId).map((s) => ({ label: `Open link in Space “${s.name}”`, click: () => this.newTab(p.linkURL, { background: true, spaceId: s.id, identity: tab.identity }) })),
@@ -529,7 +607,7 @@ export class Browser {
       )
     }
     if (p.mediaType === 'video') {
-      items.push({ label: 'Pop out video', click: () => this.popOutVideo(tab) }, { type: 'separator' })
+      items.push({ label: 'Pop out video', click: () => this.popOutVideo(tab) }, { label: 'Play video over games', click: () => this.videoOverGames(tab) }, { type: 'separator' })
     }
     if (p.selectionText) {
       const sel = p.selectionText.trim()
@@ -611,6 +689,130 @@ export class Browser {
       v.disablePictureInPicture = false;
       return v.requestPictureInPicture().then(() => true);
     })()`, true).catch(() => {})
+  }
+
+  // ---------- split view ----------
+  splitWith(a: number, b: number): void {
+    const A = this.tabs.find((t) => t.id === a)
+    const Bt = this.tabs.find((t) => t.id === b)
+    if (!A || !Bt || A === Bt || isInternal(A.url) || isInternal(Bt.url) || A.spaceId !== Bt.spaceId) return
+    this.split = [a, b]
+    A.ensureView()
+    Bt.ensureView()
+    this.activate(a)
+  }
+
+  // ---------- link peek (Shift+click a link) ----------
+  async openPeek(tab: Tab, url: string): Promise<void> {
+    if (!/^https?:/i.test(url)) return
+    if (this.peek) { this.peek.view.webContents.loadURL(url).catch(() => {}); return }
+    const view = new WebContentsView({ webPreferences: { session: this.sessionFor(tab.identity), sandbox: true, contextIsolation: true } })
+    view.setBackgroundColor('#ffffffff')
+    view.setBorderRadius(12)
+    const wc = view.webContents
+    wc.setWindowOpenHandler(({ url: u }) => { this.newTab(u, { background: true, after: tab, identity: tab.identity }); return { action: 'deny' } })
+    wc.on('before-input-event', (e, input) => { if (input.type === 'keyDown' && input.key === 'Escape') { e.preventDefault(); this.closePeek() } })
+    const info = () => { if (this.peek?.view === view) this.send('peek', { url: wc.getURL() || url, title: wc.getTitle(), loading: wc.isLoading() }) }
+    wc.on('page-title-updated', info)
+    wc.on('did-navigate', info)
+    wc.on('did-stop-loading', info)
+    let shot = ''
+    try { if (tab.wc) shot = (await tab.wc.capturePage()).toDataURL() } catch { /* no backdrop */ }
+    this.peek = { view, tab }
+    this.send('peek', { url, title: '', loading: true, shot })
+    this.showActive()
+    await prepareLoad(wc)
+    wc.loadURL(url).catch(() => {})
+  }
+
+  closePeek(refresh = true): void {
+    const p = this.peek
+    if (!p) return
+    this.peek = null
+    if (this.win.contentView.children.includes(p.view)) this.win.contentView.removeChildView(p.view)
+    releaseIdentity(p.view.webContents)
+    p.view.webContents.close({ waitForBeforeUnload: false })
+    this.send('peek', null)
+    if (refresh) this.showActive()
+  }
+
+  // ---------- video over games: an always-on-top mini player that can let clicks through ----------
+  videoOverGames(tab: Tab): void {
+    const view = tab.view
+    if (!view) return
+    this.endMini(false)
+    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+    const w = 512, h = 288
+    const win = new BaseWindow({
+      width: w, height: h, x: area.x + area.width - w - 24, y: area.y + area.height - h - 24,
+      frame: false, resizable: true, minimizable: false, maximizable: false, fullscreenable: false,
+      alwaysOnTop: true, backgroundColor: '#000000', title: 'Abyss · video over games',
+      icon: join(app.getAppPath(), 'resources', 'icon.png')
+    })
+    // 'screen-saver' is the highest level: stays over games in borderless/windowed mode
+    // (nothing can draw over exclusive fullscreen)
+    win.setAlwaysOnTop(true, 'screen-saver')
+    if (this.win.contentView.children.includes(view)) this.win.contentView.removeChildView(view)
+    win.contentView.addChildView(view)
+    const fit = () => { const b = win.getContentBounds(); view.setBounds({ x: 0, y: 0, width: b.width, height: b.height }) }
+    fit()
+    win.on('resize', fit)
+    win.on('closed', () => { if (this.mini?.win === win) this.endMini() })
+    tab.popped = true
+    this.mini = { win, tab, through: false }
+    globalShortcut.register('CommandOrControl+Alt+V', () => this.miniCmd('through'))
+    view.webContents.send('abyss-mini', true)
+    // fill the little window with the player (YouTube's own player keeps its controls)
+    view.webContents.executeJavaScript(`(() => {
+      const v = [...document.querySelectorAll('video')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]
+      const el = document.querySelector('#movie_player') || v
+      if (el && !document.fullscreenElement) el.requestFullscreen().catch(() => {})
+      if (v && v.paused) v.play().catch(() => {})
+    })()`, true).catch(() => {})
+    this.showActive()
+    this.pushTab(tab)
+  }
+
+  miniCmd(cmd: string): void {
+    const m = this.mini
+    if (!m) return
+    if (cmd === 'through') {
+      m.through = !m.through
+      m.win.setIgnoreMouseEvents(m.through)
+      if (m.through && m.win.getOpacity() > 0.9) m.win.setOpacity(0.85)
+      m.tab.wc?.send('abyss-mini-through', m.through)
+    } else if (cmd === 'opacity') {
+      const steps = [1, 0.85, 0.7, 0.5]
+      const i = steps.findIndex((s) => Math.abs(s - m.win.getOpacity()) < 0.03)
+      m.win.setOpacity(steps[(i + 1) % steps.length])
+    } else if (cmd === 'back') {
+      const t = m.tab
+      this.endMini()
+      this.activate(t.id)
+      this.win.focus()
+    } else if (cmd === 'close') this.endMini()
+  }
+
+  endMini(refresh = true): void {
+    const m = this.mini
+    if (!m) return
+    this.mini = null
+    globalShortcut.unregister('CommandOrControl+Alt+V')
+    m.tab.popped = false
+    const v = m.tab.view
+    if (v && !m.win.isDestroyed() && m.win.contentView.children.includes(v)) m.win.contentView.removeChildView(v)
+    if (!m.win.isDestroyed()) m.win.destroy()
+    if (v && !v.webContents.isDestroyed()) {
+      v.webContents.send('abyss-mini', false)
+      v.webContents.executeJavaScript('document.fullscreenElement && document.exitFullscreen()', true).catch(() => {})
+    }
+    if (refresh) { this.showActive(); this.pushTab(m.tab) }
+  }
+
+  /** Side apps use the account of the current Space (the first account if that Space is private). */
+  dockIdentity(): string {
+    const id = this.defaultIdentity(this.activeSpace)
+    return isPrivate(id) ? this.accounts[0]?.id ?? id : id
   }
 
   // ---------- downloads ----------
@@ -723,7 +925,8 @@ export class Browser {
       activeSpace: this.activeSpace,
       accounts: this.accounts,
       privateVpn: this.privateVpn,
-      fullscreen: this.fullscreen
+      fullscreen: this.fullscreen,
+      split: this.splitPair() ? this.split : null
     }
   }
 
@@ -734,6 +937,7 @@ export class Browser {
     this.send('settings', this.settings)
     this.send('vpn', vpn.vpnState())
     this.send('update', updater.updateState())
+    this.send('dock', this.dock.state())
   }
 
   // ---------- API exposed to the UI ----------
@@ -986,6 +1190,51 @@ export class Browser {
       return true
     },
     pwCount: () => passwords.count(),
+    // split view
+    splitWith: (id: number) => { if (this.active) this.splitWith(this.active.id, id) },
+    splitRecent: () => {
+      const a = this.active
+      if (!a || isInternal(a.url)) return
+      const b = this.tabs.filter((t) => t !== a && t.spaceId === a.spaceId && !isInternal(t.url)).sort((x, y) => y.lastActive - x.lastActive)[0]
+      if (b) this.splitWith(a.id, b.id)
+    },
+    unsplit: () => { this.split = null; this.showActive(); this.pushState() },
+    swapSplit: () => { if (this.split) { this.split = [this.split[1], this.split[0]]; this.showActive(); this.pushState() } },
+    // link peek
+    peekClose: () => this.closePeek(),
+    peekOpen: (how: 'tab' | 'split') => {
+      const p = this.peek
+      if (!p) return
+      const url = p.view.webContents.getURL()
+      this.closePeek(false)
+      const t = this.newTab(url, { after: p.tab, identity: p.tab.identity, spaceId: p.tab.spaceId, background: how === 'split' })
+      if (how === 'split') this.splitWith(p.tab.id, t.id)
+    },
+    // per-tab sound
+    setFx: async (fx: Partial<AudioFx>) => {
+      const t = this.active
+      if (!t?.wc) return null
+      t.fx = { ...t.fx, ...fx }
+      const r = await audiofx.apply(t.wc, t.fx)
+      this.pushTab(t)
+      return r
+    },
+    // video over games
+    videoOverGames: () => { if (this.active?.view) this.videoOverGames(this.active) },
+    miniBack: () => this.miniCmd('back'),
+    // side apps
+    dockToggle: (id: string) => this.dock.toggle(id),
+    dockWide: (on: boolean) => this.dock.setWide(on),
+    setDockBounds: (b: Rect) => this.dock.setBounds(b),
+    dockMenu: (id: string) => {
+      const running = this.dock.views.has(id)
+      Menu.buildFromTemplate([
+        { label: 'Reload', enabled: running, click: () => this.dock.reload(id) },
+        { label: this.dock.wide ? 'Narrow panel' : 'Wide panel', click: () => this.dock.setWide(!this.dock.wide) },
+        { type: 'separator' },
+        { label: 'Quit (stop music and notifications)', enabled: running, click: () => this.dock.quit(id) }
+      ]).popup()
+    },
     // extensions (beta)
     extList: () => ext.list(),
     extRemove: (id: string) => ext.remove(id),
@@ -1077,6 +1326,17 @@ export class Browser {
         { label: 'Sleep now', enabled: !!t.wc && t !== this.active, click: () => this.api.sleepTab(id) },
         { label: 'Archive (close, find it later in Archived tabs)', enabled: !isPrivate(t.identity), click: () => this.archive(t) },
         { label: 'Copy address', click: () => clipboard.writeText(t.url) },
+        { type: 'separator' },
+        this.split?.includes(id) && this.splitPair()
+          ? { label: 'Exit side by side', click: () => this.api.unsplit() }
+          : {
+              label: 'Show side by side with current tab',
+              enabled: !!this.active && this.active !== t && !isInternal(t.url) && !isInternal(this.active.url) && t.spaceId === this.active.spaceId,
+              click: () => this.api.splitWith(id)
+            },
+        { label: 'Sound: volume boost and EQ…', enabled: !isInternal(t.url), click: () => { this.activate(id); this.send('command', 'sound') } },
+        { label: 'Play video over games', enabled: !isInternal(t.url), click: () => { if (!t.wc) t.ensureView(); this.videoOverGames(t) } },
+        { type: 'separator' },
         {
           label: 'Open as',
           submenu: [

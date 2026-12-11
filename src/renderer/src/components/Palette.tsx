@@ -6,6 +6,7 @@ import { sfx } from '../sounds'
 import type { PanelId } from '../App'
 import { Icon } from './Icon'
 import { readActiveTab } from '../readAloud'
+import { SIDE_APPS } from '../../../shared/apps'
 
 interface Item { id: string; label: string; hint?: string; icon: string; run: () => void }
 
@@ -40,6 +41,12 @@ export default function Palette({ state, settings, onClose, openPanel }: { state
     { id: 'shieldsite', label: 'Toggle Shields on this site', icon: 'shield', run: () => call('toggleSiteShield') },
     { id: 'adblock', label: (settings.adblock ? 'Turn off' : 'Turn on') + ' ad blocker everywhere', icon: 'shield', run: () => call('setSettings', { adblock: !settings.adblock }) },
     { id: 'pop', label: 'Pop out video', icon: 'popout', run: () => call('popOut') },
+    { id: 'mini', label: 'Play video over games (always on top, click-through)', icon: 'game', run: () => call('videoOverGames') },
+    { id: 'split', label: 'Show side by side with the last tab', icon: 'columns', run: () => call('splitRecent') },
+    { id: 'unsplit', label: 'Exit side by side', icon: 'columns', run: () => call('unsplit') },
+    { id: 'sound', label: 'Sound: volume boost and EQ for this tab', icon: 'sound', run: () => openPanel('sound') },
+    ...SIDE_APPS.map((a) => ({ id: 'app-' + a.id, label: 'Side app: ' + a.name, icon: 'popout', run: () => call('dockToggle', a.id) })),
+    { id: 'rail', label: (settings.appRail ? 'Hide' : 'Show') + ' the side apps rail', icon: 'collapse', run: () => call('setSettings', { appRail: !settings.appRail }) },
     { id: 'read', label: 'Read page aloud', icon: 'sound', run: () => { readActiveTab().catch(() => {}) } },
     { id: 'aisum', label: 'AI: summarize page or video, compare tabs', icon: 'spark', run: () => openPanel('ai') },
     { id: 'dl', label: 'Downloads', hint: 'Ctrl+J', icon: 'download', run: () => openPanel('downloads') },
