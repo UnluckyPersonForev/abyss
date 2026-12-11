@@ -43,6 +43,7 @@ export default function MainMenu({ tab, settings, onClose, openPanel, openPalett
         <Item icon="folder" label="New Space (tab group)" onClick={() => call('spacesMenu')} />
         <Item icon="history" label="Reopen closed tab" hint="Ctrl+Shift+T" onClick={() => call('reopenClosed')} />
         <div className="mm-sep" />
+        <Item icon="gear" label="Settings & updates" onClick={() => openPanel('settings')} />
         <Item icon="history" label="History" hint="Ctrl+H" onClick={() => openPanel('history')} />
         <Item icon="download" label="Downloads" hint="Ctrl+J" onClick={() => openPanel('downloads')} />
         <Item icon="key" label="Passwords" onClick={() => openPanel('passwords')} />
@@ -83,7 +84,6 @@ export default function MainMenu({ tab, settings, onClose, openPanel, openPalett
         </div>
         <div className="mm-sep" />
         <Item icon="zap" label="Command bar" hint="Ctrl+K" onClick={openPalette} />
-        <Item icon="gear" label="Settings & updates" onClick={() => openPanel('settings')} />
       </div>
     </>
   )
