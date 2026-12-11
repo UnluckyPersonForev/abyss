@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { call, type DockState } from '../api'
 import { SIDE_APPS } from '../../../shared/apps'
 import { sfx } from '../sounds'
+import { Icon } from './Icon'
 
 const icon = (host: string) => `https://www.google.com/s2/favicons?domain=${host}&sz=64`
 
@@ -25,6 +26,10 @@ export function DockSlot({ dock }: { dock: DockState }) {
 export default function AppRail({ dock }: { dock: DockState }) {
   return (
     <nav className="app-rail" aria-label="Side apps">
+      <button className="rail-app rail-hub" title="Game Hub — your games, free games, deals" onClick={() => { sfx.click(); call('openGameHub') }}>
+        <Icon name="game" size={19} />
+      </button>
+      <i className="rail-sep" />
       {SIDE_APPS.map((a) => (
         <button
           key={a.id}

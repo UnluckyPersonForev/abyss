@@ -12,6 +12,7 @@ A fast, private, gamer-styled web browser for Windows, built on Chromium (Electr
 - **Side apps** — WhatsApp, Telegram, Discord, Spotify and more docked on the right, still playing when closed
 - **Sound per tab** — volume up to 600 % and a 3-band EQ
 - **Video over games** — always-on-top mini player with click-through (Ctrl+Alt+V)
+- **Game Hub** — your Steam/Epic/GOG games with Play, free-to-keep games, wishlist price alerts, deals, most wished-for upcoming games; no sponsored entries
 - **Accounts** — sign each into a Google account; Incognito and Guest tabs from the ＋ ▾ menu
 - **Passwords** — saves and fills logins (Windows-encrypted), imports Chrome's CSV export
 - **Auto-archive** — tabs unused for 12 hours are filed away, searchable and restorable

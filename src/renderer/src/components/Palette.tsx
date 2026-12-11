@@ -41,6 +41,7 @@ export default function Palette({ state, settings, onClose, openPanel }: { state
     { id: 'shieldsite', label: 'Toggle Shields on this site', icon: 'shield', run: () => call('toggleSiteShield') },
     { id: 'adblock', label: (settings.adblock ? 'Turn off' : 'Turn on') + ' ad blocker everywhere', icon: 'shield', run: () => call('setSettings', { adblock: !settings.adblock }) },
     { id: 'pop', label: 'Pop out video', icon: 'popout', run: () => call('popOut') },
+    { id: 'hub', label: 'Game Hub: your games, free games, deals, wishlist', icon: 'game', run: () => call('openGameHub') },
     { id: 'mini', label: 'Play video over games (always on top, click-through)', icon: 'game', run: () => call('videoOverGames') },
     { id: 'split', label: 'Show side by side with the last tab', icon: 'columns', run: () => call('splitRecent') },
     { id: 'unsplit', label: 'Exit side by side', icon: 'columns', run: () => call('unsplit') },

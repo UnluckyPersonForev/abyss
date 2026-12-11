@@ -5,7 +5,8 @@ import {
 } from 'electron'
 import { join, parse } from 'path'
 import { existsSync, writeFileSync } from 'fs'
-import { Tab, NEWTAB, isInternal } from './tabs'
+import { Tab, NEWTAB, GAMES, isInternal } from './tabs'
+import * as games from './games'
 import * as store from './store'
 import * as adblock from './adblock'
 import * as vpn from './vpn'
@@ -153,6 +154,8 @@ export class Browser {
       (url) => { this.newTab(url) },
       () => this.send('dock', this.dock.state())
     )
+    games.onOpen((url) => { this.newTab(url); this.win.focus() })
+    games.startPriceWatch()
     this.restore()
     this.registerIpc()
     this.registerPasswordIpc()
@@ -1205,6 +1208,27 @@ export class Browser {
       return true
     },
     pwCount: () => passwords.count(),
+    // game hub
+    openGameHub: () => {
+      const open = this.tabs.find((t) => t.spaceId === this.activeSpace && t.url === GAMES)
+      if (open) return this.activate(open.id)
+      const a = this.active
+      if (a && a.url === NEWTAB) { a.navigate(GAMES); this.showActive(); this.pushState() } else this.newTab(GAMES)
+    },
+    gamesLibrary: (force?: boolean) => games.library(!!force),
+    gamesPlay: (id: string) => games.play(String(id)),
+    gamesArt: (id: string) => games.localArt(String(id)),
+    gamesHide: (id: string) => games.hide(String(id)),
+    gamesFree: (force?: boolean) => games.free(!!force),
+    gamesDeals: (stores?: string, force?: boolean) => games.deals(stores, !!force),
+    gamesSoon: (force?: boolean) => games.soon(!!force),
+    gamesSearch: (q: string) => games.search(String(q)),
+    wishList: () => games.wishlist(),
+    wishAdd: (g: { gameID: string; title: string; thumb?: string; steamAppID?: string }) => games.wishAdd(g),
+    wishRemove: (id: string) => games.wishRemove(String(id)),
+    wishTarget: (id: string, target: number | null) => games.wishTarget(String(id), target),
+    wishCheck: () => games.checkPrices(),
+    wishAlerts: (on: boolean) => games.setAlerts(!!on),
     // split view
     splitWith: (id: number) => { if (this.active) this.splitWith(this.active.id, id) },
     splitRecent: () => {

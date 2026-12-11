@@ -25,6 +25,7 @@ import type { UpdateState } from './panels/SettingsPanel'
 import SoundPanel from './panels/SoundPanel'
 import AppRail, { DockSlot } from './components/AppRail'
 import PeekFrame from './components/PeekFrame'
+import GameHub from './components/GameHub'
 import { Icon } from './components/Icon'
 
 export type PanelId = 'control' | 'shields' | 'vpn' | 'downloads' | 'history' | 'settings' | 'ai' | 'passwords' | 'archive' | 'sound' | null
@@ -168,7 +169,7 @@ export default function App() {
         )}
         <div className="workspace">
           <div className="content" ref={contentRef}>
-            {active && isInternal(active.url) && <NewTab settings={settings} stats={stats} />}
+            {active && isInternal(active.url) && (active.url.startsWith('abyss://games') ? <GameHub /> : <NewTab settings={settings} stats={stats} />)}
             {active?.sleeping && (
               <div className="sleeping">
                 <div className="zz">z<span>z</span><span>z</span></div>

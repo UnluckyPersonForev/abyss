@@ -47,6 +47,7 @@ export default function MainMenu({ tab, settings, onClose, openPanel, openPalett
         <Item icon="download" label="Downloads" hint="Ctrl+J" onClick={() => openPanel('downloads')} />
         <Item icon="key" label="Passwords" onClick={() => openPanel('passwords')} />
         <Item icon="archive" label="Archived tabs" onClick={() => openPanel('archive')} />
+        <Item icon="game" label="Game Hub" onClick={() => call('openGameHub')} />
         <Item icon="zap" label="Extensions (beta)" onClick={() => call('openWebStore')} />
         <Item icon="columns" label="Side by side with last tab" onClick={() => call('splitRecent')} disabled={!tab || isInternal(tab.url)} />
         <Item icon="sound" label="Sound: boost and EQ" onClick={() => openPanel('sound')} disabled={!tab || isInternal(tab.url)} />

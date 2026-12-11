@@ -6,6 +6,8 @@ import { prepareLoad, releaseIdentity } from './identity'
 
 export const NEWTAB = 'abyss://newtab'
 export const isInternal = (url: string) => url.startsWith('abyss://')
+export const GAMES = 'abyss://games'
+export const internalTitle = (url: string) => (url.startsWith(GAMES) ? 'Game Hub' : 'New Tab')
 
 let nextId = 1
 
@@ -40,7 +42,7 @@ export class Tab {
     title = ''
   ) {
     this.url = url
-    this.title = title || (isInternal(url) ? 'New Tab' : url)
+    this.title = title || (isInternal(url) ? internalTitle(url) : url)
   }
 
   get sleeping(): boolean {
@@ -83,7 +85,7 @@ export class Tab {
   navigate(url: string): void {
     this.url = url
     if (isInternal(url)) {
-      this.title = 'New Tab'
+      this.title = internalTitle(url)
       this.destroyView()
     } else {
       this.ensureView()

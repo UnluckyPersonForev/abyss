@@ -146,3 +146,15 @@ export interface BrowserState {
   fullscreen: boolean
   split: [number, number] | null // tab ids shown side by side
 }
+
+// ---------- Game Hub ----------
+export interface OwnedGame { id: string; store: 'steam' | 'epic' | 'gog'; name: string; sizeGB?: number; lastPlayed?: number; art?: string; header?: string; launch: string }
+export interface FreeGame { title: string; store: string; url: string; image?: string; from?: string; until?: string; worth?: string; upcoming?: boolean }
+export interface Deal { gameID: string; title: string; store: string; price: number; normal: number; savings: number; metacritic?: number; steamRating?: number; steamAppID?: string; thumb: string; url: string }
+export interface SoonGame { id: number; name: string; url: string; image: string; date: string }
+export interface WishItem {
+  gameID: string; title: string; thumb?: string; steamAppID?: string; added: number
+  target?: number // alert when the best price is at or below this
+  price?: number; retail?: number; savings?: number; store?: string; url?: string; lowest?: number; checked?: number
+  notified?: number // price we last alerted about
+}
