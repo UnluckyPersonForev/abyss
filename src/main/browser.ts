@@ -60,6 +60,16 @@ function peekRect(c: Rect): Rect {
   return { x: c.x + side, y: c.y + 56, width: Math.max(1, c.width - side * 2), height: Math.max(1, c.height - 70) }
 }
 
+// Mini player: the page's player fills the little window (YouTube's own player keeps its controls).
+function fillMini(wc: WebContents): void {
+  wc.executeJavaScript(`(() => {
+    const v = [...document.querySelectorAll('video')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]
+    const el = document.querySelector('#movie_player') || v
+    if (el && !document.fullscreenElement) el.requestFullscreen().catch(() => {})
+    if (v && v.paused) v.play().catch(() => {})
+  })()`, true).catch(() => {})
+}
+
 const COLORS = ['#22d3ee', '#e879f9', '#8b7cff', '#3ddc97', '#fbbf24', '#fb7185', '#60a5fa']
 const PRIVATE_NAMES: Record<string, string> = { incognito: 'Incognito', guest: 'Guest' }
 
@@ -362,6 +372,13 @@ export class Browser {
       const t = this.tabOf(e.sender)
       if (t) this.openPeek(t, url)
     })
+    ipcMain.on('abyss-yt-ad', (e) => {
+      const t = this.tabOf(e.sender) ?? this.mini?.tab
+      if (!t) return
+      t.blocked++
+      store.bumpStat('blocked', 1)
+      this.pushTab(t)
+    })
     ipcMain.on('abyss-mini-cmd', (e, cmd: string) => { if (this.mini && e.sender === this.mini.tab.wc) this.miniCmd(cmd) })
     ipcMain.on('abyss-pw-user', (e, username: string) => {
       const origin = frameOrigin(e)
@@ -450,7 +467,11 @@ export class Browser {
     wc.on('leave-html-full-screen', () => { if (!tab.popped) this.setFullscreen(false) })
     // split view: clicking into the other half makes it the active tab
     wc.on('focus', () => { if (this.active !== tab && this.visibleTabs().includes(tab)) this.activate(tab.id) })
-    wc.on('did-finish-load', () => { if (!audiofx.isFlat(tab.fx)) audiofx.apply(wc, tab.fx) })
+    wc.on('did-finish-load', () => {
+      if (!audiofx.isFlat(tab.fx)) audiofx.apply(wc, tab.fx)
+      // reloaded inside the mini player (e.g. after a stuck YouTube ad): fill the window again
+      if (tab.popped) setTimeout(() => { wc.send('abyss-mini', true); fillMini(wc) }, 1500)
+    })
     wc.on('found-in-page', (_e, r) => this.send('find-result', { active: r.activeMatchOrdinal, total: r.matches }))
     wc.on('zoom-changed', (_e, dir) => this.zoom(tab, dir === 'in' ? 1 : -1))
     wc.on('before-input-event', (e, input) => { if (this.shortcut(input, tab)) e.preventDefault() })
@@ -762,13 +783,7 @@ export class Browser {
     this.mini = { win, tab, through: false }
     globalShortcut.register('CommandOrControl+Alt+V', () => this.miniCmd('through'))
     view.webContents.send('abyss-mini', true)
-    // fill the little window with the player (YouTube's own player keeps its controls)
-    view.webContents.executeJavaScript(`(() => {
-      const v = [...document.querySelectorAll('video')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]
-      const el = document.querySelector('#movie_player') || v
-      if (el && !document.fullscreenElement) el.requestFullscreen().catch(() => {})
-      if (v && v.paused) v.play().catch(() => {})
-    })()`, true).catch(() => {})
+    fillMini(view.webContents)
     this.showActive()
     this.pushTab(tab)
   }

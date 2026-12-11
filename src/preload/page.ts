@@ -160,3 +160,57 @@ ipcRenderer.on('abyss-mini', (_e, on: boolean) => {
   ipcRenderer.on('abyss-mini-through', (_ev, v: boolean) => { through.textContent = v ? 'Click-through on' : 'Click-through' })
 })
 document.addEventListener('fullscreenchange', raise) // the fullscreen player would otherwise cover the bar
+
+// ---------- YouTube ads the filter lists miss (Shields) ----------
+// The lists strip ad slots from YouTube's data, but some ads still arrive (newer insertion methods).
+// While the player is in ad mode: mute it, jump to the ad's end (or play at 16× when the ad is stitched
+// into the video stream, where jumping would skip the video too) and press Skip; then restore.
+// An ad whose video was blocked never loads and the player waits in ad mode forever: after 3 s
+// without progress, reload once (the next load almost always comes without an ad).
+if (/(^|\.)youtube\.com$/.test(location.hostname) && window === window.top) {
+  let saved: { muted: boolean; rate: number } | null = null
+  let lastT = -1
+  let stuckSince = 0
+  let contentT = 0 // where the video itself was, so the reload resumes there
+  let curVid = ''
+  const recover = () => {
+    const url = new URL(location.href)
+    const key = 'abyss-yt-recover:' + (url.searchParams.get('v') || url.pathname)
+    try {
+      if (Date.now() - Number(sessionStorage.getItem(key) || 0) < 30000) return
+      sessionStorage.setItem(key, String(Date.now()))
+    } catch { return }
+    if (contentT > 3) url.searchParams.set('t', Math.floor(contentT) + 's')
+    location.replace(url.href)
+  }
+  const tick = () => {
+    const player = document.getElementById('movie_player')
+    const v = player?.querySelector('video') as HTMLVideoElement | null
+    if (!player || !v) return
+    const vid = new URLSearchParams(location.search).get('v') || location.pathname
+    if (vid !== curVid) { curVid = vid; contentT = 0 }
+    const ad = player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')
+    if (ad) {
+      if (!saved) {
+        saved = { muted: v.muted, rate: v.playbackRate }
+        ipcRenderer.send('abyss-yt-ad')
+      }
+      v.muted = true
+      if (v.paused) v.play().catch(() => {})
+      if (v.currentTime !== lastT || !stuckSince) { lastT = v.currentTime; stuckSince = Date.now() }
+      else if (Date.now() - stuckSince > 3000) { stuckSince = Date.now(); recover() }
+      const d = v.duration
+      if (isFinite(d) && d > 0 && d <= 180) { if (v.currentTime < d - 0.2) v.currentTime = d - 0.1 }
+      else v.playbackRate = 16
+      document.querySelectorAll<HTMLElement>('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button').forEach((b) => b.click())
+    } else {
+      if (v.currentTime > 0) contentT = v.currentTime
+      if (!saved) return
+      stuckSince = 0
+      v.muted = saved.muted
+      v.playbackRate = saved.rate === 16 ? 1 : saved.rate
+      saved = null
+    }
+  }
+  setInterval(tick, 250)
+}
