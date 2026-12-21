@@ -12,6 +12,7 @@ import * as adblock from './adblock'
 import * as vpn from './vpn'
 import * as control from './control'
 import * as ai from './ai'
+import * as canvas from './canvas'
 import { runTool, type AgentHost } from './agent'
 import * as updater from './updater'
 import * as importer from './importer'
@@ -738,6 +739,7 @@ export class Browser {
         return t.id
       },
       navigate: (id, url) => { find(id).navigate(this.resolveInput(url)); this.pushState() },
+      canvas: () => this.canvasPage(),
       confirm: (question) => new Promise<boolean>((resolve) => {
         const id = this.confirmSeq++
         this.confirms.set(id, resolve)
@@ -745,6 +747,17 @@ export class Browser {
         this.send('ai-confirm', { id, question })
       })
     }
+  }
+
+  /** A Canvas tab to run API reads in: the given one, the active one, or any in this Space (woken if asleep). */
+  async canvasPage(tabId?: number): Promise<Electron.WebContents> {
+    const inSpace = this.tabs.filter((t) => t.spaceId === this.activeSpace && canvas.isCanvas(t.url))
+    const t = inSpace.find((x) => x.id === tabId) ?? (this.active && canvas.isCanvas(this.active.url) ? this.active : inSpace[0])
+    if (!t) throw new Error('Open Canvas (your school\'s instructure.com page) in a tab first.')
+    if (!t.wc) { t.ensureView(); await new Promise((r) => setTimeout(r, 3000)) }
+    for (let i = 0; i < 40 && t.wc?.isLoading(); i++) await new Promise((r) => setTimeout(r, 200))
+    if (!t.wc) throw new Error('The Canvas tab could not be woken up.')
+    return t.wc
   }
 
   googleExport(t: Tab, asPdf: boolean): Promise<content.GoogleExport> {
@@ -1421,6 +1434,14 @@ export class Browser {
     },
     aiCapture: () => this.aiCapture(),
     aiSetModel: (m: string) => ai.setClaudeModel(String(m)),
+    canvasDue: async (tabId?: number) => canvas.due(await this.canvasPage(tabId)),
+    canvasGrades: async (tabId?: number) => canvas.grades(await this.canvasPage(tabId)),
+    canvasAssignment: async (tabId: number) => {
+      const t = this.tabs.find((x) => x.id === tabId)
+      const m = t && canvas.assignmentIn(t.url)
+      if (!t || !m) throw new Error('Open an assignment in Canvas first.')
+      return canvas.assignment(await this.canvasPage(tabId), m[1], m[2])
+    },
     aiSaveChat: (msgs: Parameters<typeof ai.saveChat>[0]) => ai.saveChat(msgs),
     aiChats: (q?: string) => ai.listChats(String(q ?? '')),
     aiOpenChat: (id: string) => ai.openChat(String(id)),

@@ -3,6 +3,7 @@
 // Clicks and keys go in as real input events (sendInputEvent / insertText), so sites built on
 // React, Gmail or Google Docs react as they would to the user. Risky clicks wait for the user.
 import type { WebContents } from 'electron'
+import * as canvas from './canvas'
 
 export interface AgentTab { id: number; title: string; url: string; active: boolean }
 /** What the agent needs from the browser (implemented in browser.ts). */
@@ -13,6 +14,8 @@ export interface AgentHost {
   open(url: string): Promise<number>
   navigate(id: number, url: string): void
   confirm(question: string): Promise<boolean>
+  /** The page of an open Canvas (school) tab, for read-only API calls. */
+  canvas(): Promise<WebContents>
 }
 export interface ToolResult { text: string; image?: string; error?: boolean }
 
@@ -48,6 +51,11 @@ export const TOOLS: { name: string; description: string; input_schema: Record<st
   },
   { name: 'navigate', description: 'Load an address in a tab.', input_schema: { type: 'object', properties: { tab_id: tabId, url: { type: 'string' } }, required: ['tab_id', 'url'] } },
   { name: 'open_tab', description: 'Open an address in a new tab. Returns the new tab id.', input_schema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
+  {
+    name: 'canvas',
+    description: "Read the user's Canvas (school) data through the Canvas REST API, signed in as their open Canvas tab. GET only. Useful paths: /api/v1/users/self/courses?include[]=total_scores, /api/v1/planner/items?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD, /api/v1/users/self/missing_submissions?include[]=course, /api/v1/courses/:id/assignments?bucket=upcoming|past|overdue&include[]=submission, /api/v1/courses/:id/assignments/:id?include[]=submission, /api/v1/announcements?context_codes[]=course_:id, /api/v1/courses/:id/modules?include[]=items, /api/v1/courses/:id/pages/:url, /api/v1/courses/:id/discussion_topics, /api/v1/courses/:id/files, /api/v1/calendar_events?type=event&context_codes[]=course_:id.",
+    input_schema: { type: 'object', properties: { path: { type: 'string', description: 'API path starting with /api/v1/' } }, required: ['path'] }
+  },
   { name: 'screenshot', description: 'See the visible part of a tab as an image. Use it when the controls list is not enough (pictures, charts, canvas editors).', input_schema: { type: 'object', properties: { tab_id: tabId }, required: ['tab_id'] } }
 ]
 
@@ -65,6 +73,7 @@ export function describe(name: string, a: Record<string, any>): string {
     case 'navigate': return `Opening ${q(a.url)} in tab ${a.tab_id}`
     case 'open_tab': return `Opening ${q(a.url)} in a new tab`
     case 'screenshot': return `Looking at tab ${a.tab_id}`
+    case 'canvas': return `Checking Canvas ${q(String(a.path ?? '').split('?')[0])}`
     default: return name
   }
 }
@@ -167,6 +176,11 @@ export async function runTool(host: AgentHost, name: string, a: Record<string, a
     if (name === 'open_tab') {
       const id = await host.open(String(a.url))
       return { text: `Opened tab ${id}. Call read_page to see it.` }
+    }
+    if (name === 'canvas') {
+      const data = await canvas.api(await host.canvas(), String(a.path), 3)
+      const s = JSON.stringify(data)
+      return { text: s.length > 20000 ? s.slice(0, 20000) + ' …(cut; ask for fewer items with per_page or a narrower path)' : s }
     }
     if (name === 'navigate') {
       host.navigate(Number(a.tab_id), String(a.url))

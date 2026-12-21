@@ -64,7 +64,7 @@ const AGENT_KEY = 'abyss.ai.agent'
 const loadAgent = () => { try { return localStorage.getItem(AGENT_KEY) === '1' } catch { return false } }
 const loadUsePage = () => { try { return localStorage.getItem(PAGE_KEY) !== '0' } catch { return true } }
 
-export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpand, gTabs = [], pageTab, confirm, onConfirm }: {
+export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpand, gTabs = [], pageTab, confirm, onConfirm, canvasTab }: {
   msgs: AiMsg[]; setMsgs: (f: (m: AiMsg[]) => AiMsg[]) => void
   attach: AiAttach | null; setAttach: (a: AiAttach | null) => void
   full?: boolean // shown as the abyss://ai page instead of the side panel
@@ -73,6 +73,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
   pageTab?: GTab // side panel: the web page in the active tab, sent with the question
   confirm?: { id: number; question: string } | null // agent asks before a risky click
   onConfirm?: (ok: boolean) => void
+  canvasTab?: GTab // an open Canvas (school) tab: the active one in the side panel
 }) {
   // The page goes with the first question asked on it; later questions on the same page use the chat history.
   const [usePage, setUsePage] = useState(loadUsePage)
@@ -237,6 +238,24 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
     await send('Compare these pages. Start with a one-line verdict, then a short table of the differences that matter, then which one fits which need.', { docs, label: 'Compare ' + docs.length + ' tabs: ' + docs.map((d) => d.title).join(' · ') })
   })
   const readAloud = () => runTool('read', () => readActiveTab())
+  // Canvas (school): the data comes from Canvas's own API, signed in as the Canvas tab.
+  const canvasDue = () => runTool('cdue', async () => {
+    const t = await call<string>('canvasDue', canvasTab?.id)
+    await send("Here is my Canvas to-do list. Make me a plan: first anything overdue or missing, then what is due day by day with a rough time for each, and finish with what I should do today.",
+      { docs: [{ title: 'Canvas to-do', url: canvasTab?.url ?? '', text: t }], label: "Canvas: what's due" })
+  })
+  const canvasGrades = () => runTool('cgrades', async () => {
+    const t = await call<string>('canvasGrades', canvasTab?.id)
+    await send('Here are my Canvas grades and missing work. List each course with its grade, point out the courses that need attention, and which missing assignments would raise my grade the most if I hand them in.',
+      { docs: [{ title: 'Canvas grades', url: canvasTab?.url ?? '', text: t }], label: 'Canvas: my grades' })
+  })
+  const canvasAssignment = () => runTool('cassign', async () => {
+    const a = await call<{ title: string; text: string }>('canvasAssignment', canvasTab!.id)
+    await send('Explain this assignment in plain words: what exactly I have to hand in, how it is graded (go through the rubric), when it is due, and a step-by-step plan with rough times.',
+      { docs: [{ title: a.title, url: canvasTab!.url, text: a.text }], label: 'Explain assignment: ' + a.title })
+  })
+  const onAssignment = !!canvasTab && /\/courses\/\d+\/assignments\/\d+/.test(canvasTab.url)
+
   // Whole Google file as an attachment: every slide / page without scrolling through it.
   const attachGoogle = (t: GTab) => runTool('g' + t.id, async () => {
     const g = await call<{ title: string; text?: string; pdf?: string; what: string }>('aiGoogleFile', t.id)
@@ -336,6 +355,16 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
                 <label key={t.id}><input type="checkbox" checked={t.on} onChange={(e) => setPicking(picking.map((x) => (x.id === t.id ? { ...x, on: e.target.checked } : x)))} /> {t.title}</label>
               ))}
               <div className="sc-actions"><button className="btn" onClick={() => setPicking(null)}>Cancel</button><button className="btn primary" onClick={runCompare}>Compare</button></div>
+            </div>
+          )}
+          {canvasTab && (
+            <div className="ai-canvas">
+              <span className="ai-canvas-h"><Icon name="doc" size={12} /> Canvas</span>
+              <div>
+                <button onClick={canvasDue} disabled={busy || !!tool}>{tool === 'cdue' ? 'Checking…' : "What's due"}</button>
+                <button onClick={canvasGrades} disabled={busy || !!tool}>{tool === 'cgrades' ? 'Checking…' : 'My grades'}</button>
+                {onAssignment && <button onClick={canvasAssignment} disabled={busy || !!tool}>{tool === 'cassign' ? 'Reading…' : 'Explain this assignment'}</button>}
+              </div>
             </div>
           )}
           {gTabs.length > 0 && (
