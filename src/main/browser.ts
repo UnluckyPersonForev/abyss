@@ -12,6 +12,7 @@ import * as adblock from './adblock'
 import * as vpn from './vpn'
 import * as control from './control'
 import * as ai from './ai'
+import { runTool, type AgentHost } from './agent'
 import * as updater from './updater'
 import * as importer from './importer'
 import * as defaultBrowser from './defaultbrowser'
@@ -156,6 +157,7 @@ export class Browser {
     )
     games.onOpen((url) => { this.newTab(url); this.win.focus() })
     games.startPriceWatch()
+    ai.setAgentHost(this.agentHost())
     this.restore()
     this.registerIpc()
     this.registerPasswordIpc()
@@ -701,6 +703,48 @@ export class Browser {
     if (long > 1568) img = img.resize(width >= height ? { width: 1568, quality: 'good' } : { height: 1568, quality: 'good' })
     const image = 'data:image/jpeg;base64,' + img.toJPEG(85).toString('base64')
     this.send('ai-attach', { image, page: { title: t.title, url: t.url } })
+  }
+
+  // ---------- agent mode: what the AI may do with the tabs (tools live in agent.ts) ----------
+  private confirms = new Map<number, (ok: boolean) => void>()
+  private confirmSeq = 1
+  private agentHost(): AgentHost {
+    const loaded = async (t: Tab) => {
+      for (let i = 0; i < 50 && t.wc && t.wc.isLoading(); i++) await new Promise((r) => setTimeout(r, 200))
+    }
+    const find = (id: number) => {
+      const t = this.tabs.find((x) => x.id === id && x.spaceId === this.activeSpace)
+      if (!t || isInternal(t.url)) throw new Error(`There is no web page open in tab ${id}. Call list_tabs.`)
+      return t
+    }
+    return {
+      tabs: () => this.tabs.filter((t) => t.spaceId === this.activeSpace && !isInternal(t.url)).map((t) => ({ id: t.id, title: t.title, url: t.url, active: t === this.active })),
+      show: async (id) => {
+        const t = find(id)
+        if (this.active !== t) {
+          this.activate(t.id)
+          this.send('ai-open-panel', null) // the user keeps seeing the steps (and permission questions) next to the page
+        }
+        t.ensureView()
+        await loaded(t)
+        if (!t.wc) throw new Error('That tab could not be woken up.')
+        return t.wc
+      },
+      open: async (url) => {
+        const t = this.newTab(this.resolveInput(url))
+        this.send('ai-open-panel', null)
+        await new Promise((r) => setTimeout(r, 300))
+        await loaded(t)
+        return t.id
+      },
+      navigate: (id, url) => { find(id).navigate(this.resolveInput(url)); this.pushState() },
+      confirm: (question) => new Promise<boolean>((resolve) => {
+        const id = this.confirmSeq++
+        this.confirms.set(id, resolve)
+        this.send('ai-open-panel', null)
+        this.send('ai-confirm', { id, question })
+      })
+    }
   }
 
   googleExport(t: Tab, asPdf: boolean): Promise<content.GoogleExport> {
@@ -1361,7 +1405,20 @@ export class Browser {
     aiSetKey: (p: ai.Provider, key: string) => ai.setKey(p, key),
     aiRemoveKey: (p: ai.Provider) => ai.removeKey(p),
     aiReset: () => ai.reset(),
-    aiStop: () => ai.stop(),
+    aiStop: () => {
+      ai.stop()
+      for (const r of this.confirms.values()) r(false) // a pending permission question counts as "no"
+      this.confirms.clear()
+    },
+    // dev builds only: run one agent tool directly (tools/test_agent.py)
+    aiAgentTool: (name: string, args: Record<string, unknown>) => {
+      if (app.isPackaged) throw new Error('Not available.')
+      return runTool(this.agentHost(), String(name), args ?? {})
+    },
+    aiConfirm: (id: number, ok: boolean) => {
+      this.confirms.get(Number(id))?.(!!ok)
+      this.confirms.delete(Number(id))
+    },
     aiCapture: () => this.aiCapture(),
     aiSetModel: (m: string) => ai.setClaudeModel(String(m)),
     aiSaveChat: (msgs: Parameters<typeof ai.saveChat>[0]) => ai.saveChat(msgs),
@@ -1382,7 +1439,10 @@ export class Browser {
       if (!/^image\/(png|jpeg|gif|webp)$/.test(type)) throw new Error('That is not an image the AI can read.')
       return `data:${type};base64,` + Buffer.from(await r.arrayBuffer()).toString('base64')
     },
-    aiAsk: (q: ai.Ask) => ai.ask(q, (t) => this.send('ai-delta', t)),
+    aiAsk: async (q: ai.Ask) => {
+      this.send('ai-busy', true)
+      try { await ai.ask(q, (t) => this.send('ai-delta', t)) } finally { this.send('ai-busy', false) }
+    },
     spacesMenu: () => {
       Menu.buildFromTemplate([
         ...this.spaces.map((s) => ({

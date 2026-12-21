@@ -60,15 +60,19 @@ const gKind = (url: string) => /docs\.google\.com\/(document|presentation|spread
 const gLabel = (url: string) => ({ presentation: 'slides', document: 'doc', spreadsheets: 'sheet' } as Record<string, string>)[gKind(url) ?? ''] ?? 'file'
 
 const PAGE_KEY = 'abyss.ai.usePage'
+const AGENT_KEY = 'abyss.ai.agent'
+const loadAgent = () => { try { return localStorage.getItem(AGENT_KEY) === '1' } catch { return false } }
 const loadUsePage = () => { try { return localStorage.getItem(PAGE_KEY) !== '0' } catch { return true } }
 
-export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpand, gTabs = [], pageTab }: {
+export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpand, gTabs = [], pageTab, confirm, onConfirm }: {
   msgs: AiMsg[]; setMsgs: (f: (m: AiMsg[]) => AiMsg[]) => void
   attach: AiAttach | null; setAttach: (a: AiAttach | null) => void
   full?: boolean // shown as the abyss://ai page instead of the side panel
   onExpand?: () => void
   gTabs?: GTab[] // Google Docs / Slides / Sheets tabs the AI can read whole (side panel: just the active one)
   pageTab?: GTab // side panel: the web page in the active tab, sent with the question
+  confirm?: { id: number; question: string } | null // agent asks before a risky click
+  onConfirm?: (ok: boolean) => void
 }) {
   // The page goes with the first question asked on it; later questions on the same page use the chat history.
   const [usePage, setUsePage] = useState(loadUsePage)
@@ -77,6 +81,10 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
   const [chatsKey, setChatsKey] = useState(0) // bumps the chat list after a save
   const [current, setCurrent] = useState('')
   const dirty = useRef(false)
+  // Agent mode: the AI may click and type in the tabs; risky clicks come back here as questions.
+  const [agent, setAgent] = useState(loadAgent)
+  const toggleAgent = () => { const v = !agent; setAgent(v); try { localStorage.setItem(AGENT_KEY, v ? '1' : '0') } catch { /* private window */ } }
+
   const [st, setSt] = useState<AiState | null>(null)
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
@@ -133,7 +141,11 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
     return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop) }
   }, [])
 
-  useEffect(() => { call<AiState>('aiState').then(setSt) }, [])
+  useEffect(() => { call<AiState>('aiState').then((s) => { setSt(s); if (s.busy) { setBusy(true); dirty.current = true } }) }, [])
+  // A task started on the full AI page carries on here when the agent switches tabs.
+  useEffect(() => {
+    return on('ai-busy', (b: boolean) => { setBusy(b); if (b) dirty.current = true })
+  }, [])
   useEffect(() => {
     if (attach?.text) { setQ((v) => (v ? v + '\n' : '') + '"' + attach.text + '"\n'); setAttach({ ...attach, text: undefined }) }
     input.current?.focus()
@@ -157,7 +169,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
     const att = sent.filter((f) => f.kind !== 'text').map((f) => f.url)
     const fileDocs: Doc[] = sent.filter((f) => f.kind === 'text').map((f) => ({ title: f.name, url: 'file:' + f.name, text: f.text ?? '', kind: 'file' }))
     if (!text.trim() && !image && sent.length) text = 'Look at what I attached and tell me what matters in it.'
-    const withPage = !full && !extra && !image && usePage && !!pageTab && pageTab.url !== sentPage.current
+    const withPage = !full && !extra && !image && !agent && usePage && !!pageTab && pageTab.url !== sentPage.current
     setMsgs((m) => [...m, {
       role: 'user', text: extra?.label ?? (text.trim() || 'What is on this screen?'), image, page: withPage ? pageTab!.title : undefined,
       images: sent.filter((f) => f.kind === 'image').map((f) => f.url),
@@ -178,7 +190,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
           sentPage.current = pageTab!.url
         } catch { /* answer without the page */ }
       }
-      await call('aiAsk', { text, image, att, page: extra ? undefined : attach?.page, docs: [...(extra?.docs ?? []), ...fileDocs], video: extra?.video })
+      await call('aiAsk', { text, image, att, page: extra ? undefined : attach?.page, docs: [...(extra?.docs ?? []), ...fileDocs], video: extra?.video, agent: agent && !extra })
       if (!extra) setAttach(null)
     } catch (e: any) {
       const msg = String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
@@ -342,7 +354,21 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
             <button onClick={startCompare} disabled={busy || !!tool} title="Compare 2–5 open tabs"><Icon name="columns" size={14} />{tool === 'compare' ? 'Loading tabs…' : 'Compare tabs'}</button>
             {!full && <button onClick={readAloud} disabled={!!tool} title="Read this page aloud (Windows voices, free)"><Icon name="sound" size={14} />Read aloud</button>}
           </div>
-          {!full && pageTab && !attach?.image && (
+          {confirm && (
+            <div className="ai-confirm">
+              <b>The AI wants to: {confirm.question}</b>
+              <div className="sc-actions">
+                <button className="btn" onClick={() => onConfirm?.(false)}>Don't allow</button>
+                <button className="btn primary" onClick={() => onConfirm?.(true)}>Allow</button>
+              </div>
+            </div>
+          )}
+          <button className={'ai-pagechip ai-agentchip' + (agent ? ' on' : '')} onClick={toggleAgent}
+            title={agent ? 'The AI can click and type in your tabs. Click to turn off.' : 'Let the AI click, type and fill in forms in your tabs'}>
+            <Icon name="zap" size={12} />
+            <span>{agent ? 'Agent on: the AI can click and type in your tabs' : 'Agent off'}</span>
+          </button>
+          {!full && pageTab && !attach?.image && !agent && (
             <button className={'ai-pagechip' + (usePage ? ' on' : '')} onClick={toggleUsePage}
               title={usePage ? 'Your question includes this page (click to stop)' : 'Click to include this page with your question'}>
               <Icon name={usePage ? 'check' : 'globe'} size={12} />
@@ -358,7 +384,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
               ref={input}
               rows={1}
               value={q}
-              placeholder={attach?.image ? 'Ask about the screenshot…' : files.length ? 'Ask about the attached files…' : 'Ask anything…'}
+              placeholder={agent ? 'Tell the AI what to do in your tabs…' : attach?.image ? 'Ask about the screenshot…' : files.length ? 'Ask about the attached files…' : 'Ask anything…'}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
             />
