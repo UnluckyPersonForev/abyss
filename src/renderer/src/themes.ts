@@ -215,7 +215,7 @@ export const THEMES: Theme[] = [
   }
 ]
 
-export const themeById = (id: string) => THEMES.find((t) => t.id === id) ?? THEMES[0]
+export const themeById = (id: string) => allThemes().find((t) => t.id === id) ?? THEMES[0]
 
 export function applyTheme(t: Theme): void {
   const r = document.documentElement
@@ -224,3 +224,97 @@ export function applyTheme(t: Theme): void {
   r.dataset.light = t.light ? '1' : ''
   window.abyss.call('setTitleBar', t.vars['--bg'], t.vars['--muted'])
 }
+
+// ---- custom themes: made in the Theme Studio or by the AI, saved in settings.customThemes ----
+export const WALLPAPERS: { id: Theme['wallpaper']; label: string }[] = [
+  { id: 'ripple', label: 'Ripples' }, { id: 'aurora', label: 'Aurora' }, { id: 'grid', label: 'Neon grid' }, { id: 'sun', label: 'Sunset' },
+  { id: 'calm', label: 'Calm' }, { id: 'snow', label: 'Snow' }, { id: 'pixel', label: 'Pixels' }, { id: 'chamber', label: 'Test chamber' }
+]
+export const FONTS: { id: string; css: string }[] = [
+  { id: 'Space Grotesk', css: '"Space Grotesk", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif' },
+  { id: 'Inter', css: '"Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif' },
+  { id: 'IBM Plex Sans', css: '"IBM Plex Sans", "Segoe UI", system-ui, sans-serif' },
+  { id: 'Barlow', css: '"Barlow", "Segoe UI", system-ui, sans-serif' },
+  { id: 'Chakra Petch', css: '"Chakra Petch", "Segoe UI", system-ui, sans-serif' },
+  { id: 'Press Start 2P', css: '"Press Start 2P", monospace' },
+  { id: 'Segoe UI', css: '"Segoe UI Variable", "Segoe UI", system-ui, sans-serif' }
+]
+/** The editable part of a theme — what the studio shows and what the AI writes. */
+export interface ThemeSpec {
+  name: string
+  tagline?: string
+  light?: boolean
+  wallpaper?: string
+  font?: string
+  radius?: number
+  colors: { bg: string; bg2: string; panel: string; panel2: string; line: string; text: string; muted: string; accent: string; accent2: string; ok?: string; warn?: string; bad?: string }
+}
+export const COLOR_FIELDS: [keyof ThemeSpec['colors'], string][] = [
+  ['bg', 'Background'], ['bg2', 'Background 2'], ['panel', 'Panels'], ['panel2', 'Panels 2'], ['line', 'Lines'],
+  ['text', 'Text'], ['muted', 'Quiet text'], ['accent', 'Accent'], ['accent2', 'Accent 2']
+]
+
+let custom: Theme[] = []
+export const setCustomThemes = (list: Theme[] | undefined) => { custom = list ?? [] }
+export const allThemes = () => [...THEMES, ...custom]
+export const isCustom = (id: string) => custom.some((t) => t.id === id)
+
+const hex = (v: unknown, fallback: string) => {
+  const s = String(v ?? '').trim()
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase()
+  if (/^#[0-9a-f]{3}$/i.test(s)) return '#' + s.slice(1).split('').map((c) => c + c).join('').toLowerCase()
+  return fallback
+}
+const rgba = (h: string, a: number) => `rgba(${parseInt(h.slice(1, 3), 16)}, ${parseInt(h.slice(3, 5), 16)}, ${parseInt(h.slice(5, 7), 16)}, ${a})`
+
+/** Builds a full, safe theme from a spec: bad colours fall back, glow and gradient are derived. */
+export function fromSpec(spec: Partial<ThemeSpec>, id = 'custom-' + Date.now().toString(36)): Theme {
+  const light = !!spec.light
+  const base = (light ? THEMES.find((t) => t.light) : THEMES[0])!.vars
+  const c = spec.colors ?? ({} as ThemeSpec['colors'])
+  const accent = hex(c.accent, base['--accent'])
+  const accent2 = hex(c.accent2, base['--accent-2'])
+  const radius = Math.max(0, Math.min(20, Math.round(Number(spec.radius ?? 10)) || 0))
+  return {
+    id,
+    name: String(spec.name || 'My theme').slice(0, 40),
+    tagline: String(spec.tagline || 'Made by you').slice(0, 60),
+    light,
+    wallpaper: (WALLPAPERS.find((w) => w.id === spec.wallpaper)?.id ?? (light ? 'snow' : 'ripple')) as Theme['wallpaper'],
+    vars: {
+      '--bg': hex(c.bg, base['--bg']),
+      '--bg-2': hex(c.bg2, base['--bg-2']),
+      '--panel': hex(c.panel, base['--panel']),
+      '--panel-2': hex(c.panel2, base['--panel-2']),
+      '--line': hex(c.line, base['--line']),
+      '--text': hex(c.text, base['--text']),
+      '--muted': hex(c.muted, base['--muted']),
+      '--accent': accent,
+      '--accent-2': accent2,
+      '--ok': hex(c.ok, base['--ok']),
+      '--warn': hex(c.warn, base['--warn']),
+      '--bad': hex(c.bad, base['--bad']),
+      '--glow': light ? `0 4px 16px ${rgba(accent, 0.18)}` : `0 0 18px ${rgba(accent, 0.35)}`,
+      '--grad': `linear-gradient(135deg, ${accent}, ${accent2})`,
+      '--font': (FONTS.find((f) => f.id === spec.font) ?? FONTS[0]).css,
+      '--mono': '"JetBrains Mono", "Cascadia Mono", Consolas, monospace',
+      '--radius': radius + 'px'
+    }
+  }
+}
+
+export function toSpec(t: Theme): ThemeSpec {
+  const v = t.vars
+  return {
+    name: t.name, tagline: t.tagline, light: !!t.light, wallpaper: t.wallpaper,
+    font: (FONTS.find((f) => f.css.split(',')[0] === v['--font']?.split(',')[0]) ?? FONTS[0]).id,
+    radius: parseInt(v['--radius'] ?? '10', 10),
+    colors: {
+      bg: v['--bg'], bg2: v['--bg-2'], panel: v['--panel'], panel2: v['--panel-2'], line: v['--line'], text: v['--text'],
+      muted: v['--muted'], accent: v['--accent'], accent2: v['--accent-2'], ok: v['--ok'], warn: v['--warn'], bad: v['--bad']
+    }
+  }
+}
+
+/** Opens the Theme Studio (App listens): a fresh theme, an existing one to edit, or a spec from the AI. */
+export const openThemeStudio = (detail: { id?: string; spec?: ThemeSpec } = {}) => window.dispatchEvent(new CustomEvent('abyss-theme-studio', { detail }))

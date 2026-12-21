@@ -95,6 +95,9 @@ export interface VpnState {
   error?: string
 }
 
+/** A theme the user made (Theme Studio or AI): same shape as the built-in ones. */
+export interface CustomTheme { id: string; name: string; tagline: string; light?: boolean; wallpaper: string; vars: Record<string, string> }
+
 export interface Settings {
   theme: string
   sounds: boolean
@@ -112,6 +115,7 @@ export interface Settings {
   limits: Limits
   appRail: boolean // side apps rail (WhatsApp, Discord, Spotify…)
   aiSelectMenu: boolean // Explain / Translate / Rewrite menu when text is selected on a page
+  customThemes: CustomTheme[]
 }
 
 export interface DownloadInfo {

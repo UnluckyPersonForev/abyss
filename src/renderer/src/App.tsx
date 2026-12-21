@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { call, on, isInternal, type DockState, type PeekInfo, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Stats, type TabInfo, type VpnState } from './api'
-import { applyTheme, themeById } from './themes'
+import { applyTheme, setCustomThemes, themeById, type Theme, type ThemeSpec } from './themes'
+import ThemeStudio from './components/ThemeStudio'
 import { setSounds, sfx } from './sounds'
 import Sidebar from './components/Sidebar'
 import Toolbar from './components/Toolbar'
@@ -102,11 +103,7 @@ export default function App() {
 
   const settingsRef = useRef(settings)
   settingsRef.current = settings
-  useEffect(() => {
-    if (!settings) return
-    applyTheme(themeById(settings.theme))
-    setSounds(settings.sounds)
-  }, [settings?.theme, settings?.sounds])
+  setCustomThemes(settings?.customThemes as Theme[] | undefined) // before anything below reads the theme list
 
   // ---- the page view follows the content box ----
   useLayoutEffect(() => {
@@ -133,6 +130,18 @@ export default function App() {
     return () => { live = false }
   }, [needOverlay])
   const holdOverlay = useCallback((on: boolean) => setOverlayReq((n) => Math.max(0, n + (on ? 1 : -1))), [])
+  const [studio, setStudio] = useState<{ id?: string; spec?: ThemeSpec } | null>(null)
+  useEffect(() => {
+    const f = (e: Event) => setStudio((e as CustomEvent).detail ?? {})
+    window.addEventListener('abyss-theme-studio', f)
+    return () => window.removeEventListener('abyss-theme-studio', f)
+  }, [])
+  useEffect(() => { if (!studio) return; holdOverlay(true); return () => holdOverlay(false) }, [!!studio])
+  useEffect(() => {
+    if (!settings || studio) return // the studio previews its own theme
+    applyTheme(themeById(settings.theme))
+    setSounds(settings.sounds)
+  }, [settings?.theme, settings?.sounds, settings?.customThemes, !!studio])
 
   const active = state.tabs.find((t) => t.id === state.activeId) ?? null
   const isGoogleFile = (u: string) => /^https:\/\/docs\.google\.com\/(document|presentation|spreadsheets)\//.test(u)
@@ -171,6 +180,7 @@ export default function App() {
           state={state}
           update={update}
         />
+        {studio && settings && <ThemeStudio start={studio} current={settings.theme} onClose={() => setStudio(null)} />}
         {update?.state === 'installing' && (
           <div className="update-screen" role="alertdialog" aria-live="assertive">
             <div className="update-card">

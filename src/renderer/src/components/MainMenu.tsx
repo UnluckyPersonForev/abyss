@@ -1,7 +1,7 @@
 // The ⋮ menu: every feature by name, with its shortcut, so nothing has to be discovered by accident.
 import { useEffect } from 'react'
 import { call, isInternal, type Settings, type TabInfo } from '../api'
-import { THEMES } from '../themes'
+import { allThemes, openThemeStudio } from '../themes'
 import { sfx } from '../sounds'
 import type { PanelId } from '../App'
 import { Icon } from './Icon'
@@ -76,10 +76,11 @@ export default function MainMenu({ tab, settings, onClose, openPanel, openPalett
           <Icon name="palette" />
           <span>Theme</span>
           <div className="mm-themes">
-            {THEMES.map((t) => (
+            {allThemes().map((t) => (
               <button key={t.id} title={t.name + ' — ' + t.tagline} className={settings.theme === t.id ? 'on' : ''} style={{ background: t.vars['--grad'] }}
                 onClick={() => { sfx.click(); call('setSettings', { theme: t.id }) }} />
             ))}
+            <button className="mm-theme-new" title="Make your own theme" onClick={() => { sfx.click(); openThemeStudio() }}><Icon name="plus" size={12} /></button>
           </div>
         </div>
         <div className="mm-sep" />

@@ -206,6 +206,7 @@ export const defaultSettings: Settings = {
   adblock: true,
   appRail: true,
   aiSelectMenu: true,
+  customThemes: [],
   allowlist: [],
   limits: {
     ramOn: false, ramMB: 4096,

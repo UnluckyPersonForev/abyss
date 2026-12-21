@@ -16,11 +16,14 @@ interface Props {
 
 export default function TabStrip({ state, renameSpace, onRenamed, holdOverlay, onManage }: Props) {
   const [menu, setMenu] = useState<DOMRect | null>(null)
+  const [profMenu, setProfMenu] = useState<DOMRect | null>(null) // profile button: default for new tabs
   const held = useRef(false)
-  useEffect(() => { if (held.current !== !!menu) { held.current = !!menu; holdOverlay(!!menu) } }, [menu])
+  const open = !!menu || !!profMenu
+  useEffect(() => { if (held.current !== open) { held.current = open; holdOverlay(open) } }, [open])
   const multi = state.accounts.length > 1
   const tabs = state.tabs.filter((t) => t.spaceId === state.activeSpace)
   const space = state.spaces.find((s) => s.id === state.activeSpace)
+  const profile = state.accounts.find((a) => a.id === space?.account) ?? state.accounts[0] // same rule as defaultIdentity() in main
   const [drag, setDrag] = useState<number | null>(null)
   const [over, setOver] = useState<number | null>(null)
   const [name, setName] = useState('')
@@ -68,6 +71,15 @@ export default function TabStrip({ state, renameSpace, onRenamed, holdOverlay, o
           {space?.vpn && <span className="space-vpn" />}
         </button>
       )}
+      {profile && (
+        <button className={'profile-btn nodrag' + (profMenu ? ' open' : '')} title={'New tabs open as ' + profile.name + '. Click to change.'}
+          onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setProfMenu((m) => (m ? null : r)) }}>
+          <Avatar identity={profile.id} state={state} size={20} />
+          <span className="profile-name">{profile.name}</span>
+          <Icon name="chevron" size={12} />
+        </button>
+      )}
+      {profMenu && profile && <AccountMenu state={state} anchor={profMenu} current={profile.id} pickDefault onClose={() => setProfMenu(null)} onManage={onManage} />}
 
       <div className="strip-tabs" onDragOver={(e) => e.preventDefault()} onDrop={() => drop(tabs.length)}>
         {tabs.map((t, i) => (

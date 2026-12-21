@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { call, type BrowserState, type Settings } from '../api'
 import { Avatar, GoogleG } from '../components/AccountMenu'
-import { THEMES } from '../themes'
+import { allThemes, isCustom, openThemeStudio } from '../themes'
 import { sfx } from '../sounds'
 import { Icon } from '../components/Icon'
 import { Toggle } from './ControlPanel'
@@ -189,14 +189,21 @@ export default function SettingsPanel({ settings, update, state }: { settings: S
 
       <h3>Theme</h3>
       <div className="themes">
-        {THEMES.map((t) => (
+        {allThemes().map((t) => (
           <button key={t.id} className={'theme-card' + (settings.theme === t.id ? ' on' : '')} onClick={() => { sfx.click(); call('setSettings', { theme: t.id }) }}
             style={{ background: t.vars['--bg'], color: t.vars['--text'], borderColor: settings.theme === t.id ? t.vars['--accent'] : t.vars['--line'] }}>
             <span className="swatch" style={{ background: t.vars['--grad'] }} />
             <b style={{ fontFamily: t.vars['--font'] }}>{t.name}</b>
             <small style={{ color: t.vars['--muted'] }}>{t.tagline}</small>
+            <span className="theme-edit" role="button" title={isCustom(t.id) ? 'Edit this theme' : 'Make your own version of this theme'}
+              onClick={(e) => { e.stopPropagation(); openThemeStudio({ id: t.id }) }}><Icon name="edit" size={13} /></span>
           </button>
         ))}
+        <button className="theme-card theme-new" onClick={() => { sfx.click(); openThemeStudio() }}>
+          <Icon name="plus" />
+          <b>Create theme</b>
+          <small className="muted">Pick colours, or describe it to the AI</small>
+        </button>
       </div>
 
       <div className="ctl-row"><div><b>Interface sounds</b><p className="muted">Short synthesized clicks and blips.</p></div><Toggle on={settings.sounds} onChange={(v) => call('setSettings', { sounds: v })} /></div>

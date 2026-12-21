@@ -24,7 +24,7 @@ import * as ext from './extensions'
 import * as audiofx from './audiofx'
 import { Dock } from './dock'
 import { CHROME_UA, prepareLoad, releaseIdentity } from './identity'
-import { isPrivate, type Account, type AudioFx, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Space } from '../shared/types'
+import { isPrivate, type Account, type AudioFx, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Space, CustomTheme } from '../shared/types'
 
 const ASK = new Set(['media', 'geolocation', 'notifications', 'midi', 'midiSysex', 'display-capture', 'hid', 'serial', 'usb', 'idle-detection', 'speaker-selection', 'window-management'])
 const ALWAYS = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock', 'keyboardLock', 'mediaKeySystem'])
@@ -1438,6 +1438,20 @@ export class Browser {
     },
     aiCapture: () => this.aiCapture(),
     aiSetModel: (m: string) => ai.setClaudeModel(String(m)),
+    aiTheme: (description: string) => ai.makeTheme(String(description)),
+    // custom themes (validated again in the UI by themes.fromSpec before they are built)
+    themeSave: (t: CustomTheme, apply = true) => {
+      if (!t || typeof t.id !== 'string' || !t.id.startsWith('custom-') || typeof t.vars !== 'object') throw new Error('Not a theme.')
+      const vars = Object.fromEntries(Object.entries(t.vars).filter(([k, v]) => /^--[\w-]+$/.test(k) && typeof v === 'string' && v.length < 300))
+      const clean: CustomTheme = { id: t.id.slice(0, 60), name: String(t.name).slice(0, 40), tagline: String(t.tagline ?? '').slice(0, 60), light: !!t.light, wallpaper: String(t.wallpaper), vars }
+      const list = [...(this.settings.customThemes ?? []).filter((x) => x.id !== clean.id), clean].slice(-50)
+      this.api.setSettings({ customThemes: list, ...(apply ? { theme: clean.id } : {}) })
+      return clean.id
+    },
+    themeDelete: (id: string) => {
+      const list = (this.settings.customThemes ?? []).filter((x) => x.id !== id)
+      this.api.setSettings({ customThemes: list, ...(this.settings.theme === id ? { theme: 'abyss' } : {}) })
+    },
     canvasDue: async (tabId?: number) => canvas.due(await this.canvasPage(tabId)),
     canvasGrades: async (tabId?: number) => canvas.grades(await this.canvasPage(tabId)),
     canvasAssignment: async (tabId: number) => {

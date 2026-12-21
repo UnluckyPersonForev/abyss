@@ -1,4 +1,5 @@
 // Dropdown behind ＋ ▾ and the account button: open a new tab as any account, Incognito or Guest.
+// With pickDefault (the profile button, top left) choosing a profile makes it the default for new tabs in this Space instead.
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { call, type BrowserState } from '../api'
@@ -28,13 +29,14 @@ export function GoogleG({ size = 18 }: { size?: number }) {
   )
 }
 
-export default function AccountMenu({ state, current, onClose, onManage, align = 'left', anchor }: {
+export default function AccountMenu({ state, current, onClose, onManage, align = 'left', anchor, pickDefault }: {
   state: BrowserState
   current: string
   onClose: () => void
   onManage: () => void
   align?: 'left' | 'right'
   anchor?: DOMRect // render on top of everything at this spot (used inside the clipped tab strip)
+  pickDefault?: boolean
 }) {
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
@@ -46,15 +48,25 @@ export default function AccountMenu({ state, current, onClose, onManage, align =
     return () => window.removeEventListener('keydown', esc)
   }, [])
 
-  const open = (identity: string) => { sfx.open(); onClose(); call('newTab', undefined, identity) }
-  const add = () => { if (name.trim()) { sfx.open(); call('addAccount', name.trim()); onClose() } }
+  const open = (identity: string) => {
+    sfx.open(); onClose()
+    if (pickDefault) call('updateSpace', state.activeSpace, { account: identity })
+    else call('newTab', undefined, identity)
+  }
+  const add = async () => {
+    if (!name.trim()) return
+    sfx.open()
+    const acct = await call<{ id: string } | undefined>('addAccount', name.trim())
+    if (pickDefault && acct?.id) call('updateSpace', state.activeSpace, { account: acct.id })
+    onClose()
+  }
 
   const pos = anchor ? { position: 'fixed' as const, top: anchor.bottom + 6, left: Math.max(8, Math.min(anchor.left, window.innerWidth - 340)), right: 'auto' } : undefined
   const menu = (
     <>
       <div className="mm-backdrop" onMouseDown={onClose} />
       <div className={'main-menu acct-menu ' + align} style={pos}>
-        <div className="mm-title">Open a new tab as</div>
+        <div className="mm-title">{pickDefault ? 'New tabs open as' : 'Open a new tab as'}</div>
         {state.accounts.map((a) => (
           <button key={a.id} className="mm-item" onClick={() => open(a.id)}>
             <Avatar identity={a.id} state={state} size={24} />
@@ -63,7 +75,7 @@ export default function AccountMenu({ state, current, onClose, onManage, align =
             {current === a.id && <Icon name="check" size={14} />}
           </button>
         ))}
-        <div className="mm-sep" />
+        {!pickDefault && <><div className="mm-sep" />
         <button className="mm-item" onClick={() => open('incognito')}>
           <Avatar identity="incognito" state={state} size={20} />
           <span>Incognito <small className="muted">— no history, cookies wiped on close</small></span>
@@ -72,7 +84,7 @@ export default function AccountMenu({ state, current, onClose, onManage, align =
         <button className="mm-item" onClick={() => open('guest')}>
           <Avatar identity="guest" state={state} size={20} />
           <span>Guest <small className="muted">— clean browser, nothing saved</small></span>
-        </button>
+        </button></>}
         <div className="mm-sep" />
         <button className="mm-item google" onClick={() => { sfx.open(); onClose(); call('addGoogleAccount') }}>
           <GoogleG />
@@ -81,12 +93,12 @@ export default function AccountMenu({ state, current, onClose, onManage, align =
         {adding ? (
           <div className="mm-row">
             <Icon name="plus" />
-            <input ref={input} className="mm-input" placeholder="Account name, e.g. Work" value={name}
+            <input ref={input} className="mm-input" placeholder="Profile name, e.g. School" value={name}
               onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); if (e.key === 'Escape') setAdding(false) }} />
             <button className="btn primary small-btn" onClick={add}>Add</button>
           </div>
         ) : (
-          <button className="mm-item" onClick={() => setAdding(true)}><Icon name="plus" /><span>Add account without Google</span></button>
+          <button className="mm-item" onClick={() => setAdding(true)}><Icon name="plus" /><span>{pickDefault ? 'Add profile without Google' : 'Add account without Google'}</span></button>
         )}
         <button className="mm-item" onClick={() => { onClose(); onManage() }}><Icon name="gear" /><span>Manage accounts</span></button>
       </div>

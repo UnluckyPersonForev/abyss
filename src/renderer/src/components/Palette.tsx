@@ -1,7 +1,7 @@
 // Ctrl+K command bar: tabs, history and every browser action in one fuzzy list.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { call, hostOf, type BrowserState, type Settings, type Suggestion } from '../api'
-import { THEMES } from '../themes'
+import { allThemes, openThemeStudio } from '../themes'
 import { sfx } from '../sounds'
 import type { PanelId } from '../App'
 import { Icon } from './Icon'
@@ -60,7 +60,8 @@ export default function Palette({ state, settings, onClose, openPanel }: { state
     { id: 'side', label: 'Toggle sidebar', hint: 'Ctrl+Shift+B', icon: 'collapse', run: () => call('setSettings', { sidebarCollapsed: !settings.sidebarCollapsed }) },
     { id: 'sounds', label: (settings.sounds ? 'Mute' : 'Unmute') + ' interface sounds', icon: 'sound', run: () => call('setSettings', { sounds: !settings.sounds }) },
     { id: 'bm', label: 'Bookmark this page', hint: 'Ctrl+D', icon: 'star', run: () => call('toggleBookmark') },
-    ...THEMES.map((t) => ({ id: 'theme-' + t.id, label: 'Theme: ' + t.name, hint: t.tagline, icon: 'palette', run: () => call('setSettings', { theme: t.id }) })),
+    { id: 'theme-new', label: 'Create a theme (Theme Studio)', hint: 'colours, font, AI', icon: 'palette', run: () => openThemeStudio() },
+    ...allThemes().map((t) => ({ id: 'theme-' + t.id, label: 'Theme: ' + t.name, hint: t.tagline, icon: 'palette', run: () => call('setSettings', { theme: t.id }) })),
     ...state.spaces.map((s) => ({ id: 'space-' + s.id, label: 'Go to Space: ' + s.name, icon: 'folder', run: () => call('switchSpace', s.id) }))
   ], [settings, state.spaces])
 

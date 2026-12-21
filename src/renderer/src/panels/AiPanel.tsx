@@ -5,6 +5,7 @@ import { call, on } from '../api'
 import { sfx } from '../sounds'
 import { Icon } from '../components/Icon'
 import { readActiveTab } from '../readAloud'
+import { fromSpec, openThemeStudio, type ThemeSpec } from '../themes'
 
 type Doc = { title: string; url: string; text: string; kind?: 'page' | 'video transcript' | 'file'; how?: string; hasCaptions?: boolean }
 const errMsg = (e: any) => String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
@@ -511,6 +512,7 @@ function Rich({ text }: { text: string }) {
   const out: ReactNode[] = []
   const blocks = text.split(/```/)
   blocks.forEach((b, bi) => {
+    if (bi % 2 && /^abyss-theme\b/.test(b)) { out.push(<ThemeCard key={'t' + bi} json={b.replace(/^abyss-theme\s*/, '')} />); return }
     if (bi % 2) { out.push(<pre key={'c' + bi}>{b.replace(/^\w*\n/, '')}</pre>); return }
     let listItems: ReactNode[] = []
     const flush = (k: string) => { if (listItems.length) { out.push(<ul key={k}>{listItems}</ul>); listItems = [] } }
@@ -525,6 +527,34 @@ function Rich({ text }: { text: string }) {
     flush('end' + bi)
   })
   return <div className="rich">{out}</div>
+}
+
+// A theme the AI made in chat: swatches plus Apply / Edit. Same card, same id, so Apply twice doesn't duplicate it.
+function ThemeCard({ json }: { json: string }) {
+  const [done, setDone] = useState(false)
+  let spec: ThemeSpec | null = null
+  try { spec = JSON.parse(json) } catch { /* still streaming */ }
+  if (!spec?.colors) return <div className="ai-theme"><span className="muted small">Designing a theme…</span></div>
+  let h = 0
+  for (const ch of json) h = (h * 31 + ch.charCodeAt(0)) | 0
+  const t = fromSpec(spec, 'custom-ai-' + (h >>> 0).toString(36))
+  const v = t.vars
+  return (
+    <div className="ai-theme" style={{ background: v['--bg'], color: v['--text'], borderColor: v['--line'], fontFamily: v['--font'] }}>
+      <div className="ai-theme-top">
+        <span className="swatch" style={{ background: v['--grad'] }} />
+        <b>{t.name}</b>
+        <small style={{ color: v['--muted'] }}>{t.tagline}</small>
+      </div>
+      <div className="ai-theme-sw">
+        {['--bg', '--bg-2', '--panel', '--panel-2', '--line', '--text', '--muted', '--accent', '--accent-2'].map((k) => <i key={k} title={k.slice(2)} style={{ background: v[k] }} />)}
+      </div>
+      <div className="ai-theme-act">
+        <button className="btn primary" onClick={() => { call('themeSave', t, true); setDone(true) }}>{done ? 'Applied ✓' : 'Apply'}</button>
+        <button className="btn" onClick={() => openThemeStudio({ spec })}>Edit</button>
+      </div>
+    </div>
+  )
 }
 
 function inline(s: string): ReactNode[] {
