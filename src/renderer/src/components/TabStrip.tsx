@@ -48,7 +48,8 @@ export default function TabStrip({ state, renameSpace, onRenamed, holdOverlay, o
 
   return (
     <div className="tabstrip drag">
-      {renameSpace ? (
+      {/* Spaces live in the ⋮ menu and Ctrl+K; the strip only shows the name box while one is being renamed */}
+      {renameSpace && (
         <input
           ref={input}
           className="space-input nodrag"
@@ -58,18 +59,6 @@ export default function TabStrip({ state, renameSpace, onRenamed, holdOverlay, o
           onKeyDown={(e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') onRenamed() }}
           onBlur={commit}
         />
-      ) : (
-        <button
-          className="space-btn nodrag"
-          style={{ ['--c' as any]: space?.color ?? 'var(--accent)' }}
-          title="Spaces — separate tabs, cookies and logins. Click to switch, right-click for options."
-          onClick={() => call('spacesMenu')}
-          onContextMenu={(e) => { e.preventDefault(); if (space) call('spaceMenu', space.id) }}
-        >
-          <span className="space-dot">{space?.name.slice(0, 1).toUpperCase()}</span>
-          <span className="space-name">{space?.name}</span>
-          {space?.vpn && <span className="space-vpn" />}
-        </button>
       )}
       {profile && (
         <button className={'profile-btn nodrag' + (profMenu ? ' open' : '')} title={'New tabs open as ' + profile.name + '. Click to change.'}
