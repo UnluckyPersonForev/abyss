@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { call, type Settings, type Stats } from '../api'
 import { sfx } from '../sounds'
 import { Icon } from '../components/Icon'
+import Dropdown from '../components/Dropdown'
 
 const HIST = 60
 
@@ -85,9 +86,8 @@ export default function ControlPanel({ stats, settings }: { stats: Stats | null;
           <b><Icon name="moon" /> Sleep unused tabs after</b>
           <p className="muted">Pinned and playing tabs never sleep.</p>
         </div>
-        <select value={L.sleepAfterMin} onChange={(e) => set({ sleepAfterMin: +e.target.value })}>
-          {[0, 5, 15, 30, 60, 120].map((m) => <option key={m} value={m}>{m === 0 ? 'Never' : m < 60 ? m + ' min' : m / 60 + ' h'}</option>)}
-        </select>
+        <Dropdown className="inline" value={String(L.sleepAfterMin)} onChange={(v) => set({ sleepAfterMin: +v })}
+          choices={[0, 5, 15, 30, 60, 120].map((m) => ({ value: String(m), label: m === 0 ? 'Never' : m < 60 ? m + ' min' : m / 60 + ' h' }))} />
       </div>
       <div className="ctl-row">
         <div>

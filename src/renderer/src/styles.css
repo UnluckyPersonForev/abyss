@@ -1076,3 +1076,10 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px co
 .dd-text small { color: var(--muted); font-size: 11px; }
 .dd-opt .ico { color: var(--accent); flex: none; }
 .dd-list.end { left: auto; right: 0; }
+
+/* compact dropdown beside a setting's text (Settings, Performance, Archive, read-aloud bar) */
+.dd.inline { flex: none; width: auto; min-width: 120px; }
+.dd.inline .dd-btn { height: 30px; }
+.read-aloud .dd.inline, .readaloud .dd.inline { min-width: 64px; }
+.field .dd { flex: none; width: 100%; }
+.field .dd-btn { height: 34px; font-size: 13px; }

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 
-export interface Choice { value: string; label: string; hint?: string }
+export interface Choice { value: string; label: string; hint?: string; style?: React.CSSProperties }
 
 export default function Dropdown({ value, choices, onChange, title, className = '' }: {
   value: string; choices: Choice[]; onChange: (v: string) => void; title?: string; className?: string
@@ -46,7 +46,7 @@ export default function Dropdown({ value, choices, onChange, title, className = 
   return (
     <div ref={root} className={'dd ' + className + (open ? ' open' : '')}>
       <button type="button" className="dd-btn" title={title} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)} onKeyDown={key}>
-        <span className="dd-label">{cur?.label}</span>
+        <span className="dd-label" style={cur?.style}>{cur?.label}</span>
         <Icon name="chevron" size={13} />
       </button>
       {open && (
@@ -54,7 +54,7 @@ export default function Dropdown({ value, choices, onChange, title, className = 
           {choices.map((c, i) => (
             <div key={c.value} role="option" aria-selected={c.value === value} className={'dd-opt' + (i === hi ? ' hi' : '') + (c.value === value ? ' on' : '')}
               onMouseEnter={() => setHi(i)} onMouseDown={(e) => { e.preventDefault(); pick(c.value) }}>
-              <span className="dd-text"><b>{c.label}</b>{c.hint && <small>{c.hint}</small>}</span>
+              <span className="dd-text"><b style={c.style}>{c.label}</b>{c.hint && <small>{c.hint}</small>}</span>
               {c.value === value && <Icon name="check" size={14} />}
             </div>
           ))}

@@ -5,6 +5,7 @@ import { allThemes, isCustom, openThemeStudio } from '../themes'
 import { sfx } from '../sounds'
 import { Icon } from '../components/Icon'
 import { Toggle } from './ControlPanel'
+import Dropdown from '../components/Dropdown'
 
 export interface UpdateState { state: 'dev' | 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'installing' | 'error'; current: string; version?: string; notes?: string; percent?: number; error?: string }
 
@@ -209,20 +210,19 @@ export default function SettingsPanel({ settings, update, state }: { settings: S
       <div className="ctl-row"><div><b>Interface sounds</b><p className="muted">Short synthesized clicks and blips.</p></div><Toggle on={settings.sounds} onChange={(v) => call('setSettings', { sounds: v })} /></div>
       <div className="ctl-row">
         <div><b>Tabs</b><p className="muted">Across the top like Chrome, or down the side.</p></div>
-        <select value={settings.tabLayout} onChange={(e) => call('setSettings', { tabLayout: e.target.value })}>
-          <option value="top">Top</option>
-          <option value="side">Side</option>
-        </select>
+        <Dropdown className="inline" value={settings.tabLayout} onChange={(v) => call('setSettings', { tabLayout: v })}
+          choices={[{ value: 'top', label: 'Top', hint: 'like Chrome' }, { value: 'side', label: 'Side', hint: 'a list down the left' }]} />
       </div>
       {settings.tabLayout === 'side' && <div className="ctl-row"><div><b>Compact sidebar</b><p className="muted">Icons only. Ctrl+Shift+B.</p></div><Toggle on={settings.sidebarCollapsed} onChange={(v) => call('setSettings', { sidebarCollapsed: v })} /></div>}
       <div className="ctl-row">
         <div><b>Search engine</b></div>
-        <select value={settings.searchEngine} onChange={(e) => call('setSettings', { searchEngine: e.target.value })}>
-          <option value="duckduckgo">DuckDuckGo</option>
-          <option value="brave">Brave Search</option>
-          <option value="google">Google</option>
-          <option value="bing">Bing</option>
-        </select>
+        <Dropdown className="inline" value={settings.searchEngine} onChange={(v) => call('setSettings', { searchEngine: v })}
+          choices={[
+            { value: 'duckduckgo', label: 'DuckDuckGo', hint: 'private, no tracking' },
+            { value: 'brave', label: 'Brave Search', hint: 'private, own index' },
+            { value: 'google', label: 'Google' },
+            { value: 'bing', label: 'Bing' }
+          ]} />
       </div>
 
       <h3>Updates</h3>

@@ -6,6 +6,7 @@ import { sfx } from '../sounds'
 import { Icon } from './Icon'
 import { COLOR_FIELDS, FONTS, WALLPAPERS, applyTheme, fromSpec, isCustom, resolveSpecBg, themeById, toSpec, type ThemeSpec } from '../themes'
 import { ThemeBackground } from './Wallpaper'
+import Dropdown from './Dropdown'
 
 const errMsg = (e: any) => String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
@@ -96,16 +97,15 @@ export default function ThemeStudio({ start, current, onClose }: { start: { id?:
         </div>
 
         <div className="studio-grid">
-          <label className="field"><span>Font</span>
-            <select value={spec.font} onChange={(e) => set({ font: e.target.value })}>
-              {FONTS.map((f) => <option key={f.id} value={f.id} style={{ fontFamily: f.css }}>{f.id}</option>)}
-            </select>
-          </label>
-          <label className="field"><span>Animated pattern{spec.background ? ' (when no picture)' : ''}</span>
-            <select value={spec.wallpaper} onChange={(e) => set({ wallpaper: e.target.value })}>
-              {WALLPAPERS.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
-            </select>
-          </label>
+          {/* div, not label: a label would click the dropdown's button again after a pick */}
+          <div className="field"><span>Font</span>
+            <Dropdown value={spec.font ?? FONTS[0].id} onChange={(v) => set({ font: v })}
+              choices={FONTS.map((f) => ({ value: f.id, label: f.id, style: { fontFamily: f.css } }))} />
+          </div>
+          <div className="field"><span>Animated pattern{spec.background ? ' (when no picture)' : ''}</span>
+            <Dropdown value={spec.wallpaper ?? 'ripple'} onChange={(v) => set({ wallpaper: v })}
+              choices={WALLPAPERS.map((w) => ({ value: w.id, label: w.label }))} />
+          </div>
           <label className="field"><span>Corners: {spec.radius ?? 10}px</span>
             <input type="range" min={0} max={20} value={spec.radius ?? 10} onChange={(e) => set({ radius: Number(e.target.value) })} />
           </label>

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { call, hostOf, type Settings } from '../api'
 import { Icon } from '../components/Icon'
+import Dropdown from '../components/Dropdown'
 
 interface Archived { id: number; url: string; title: string; favicon?: string; archived: number }
 
@@ -19,9 +20,8 @@ export default function ArchivePanel({ settings }: { settings: Settings }) {
       <h2><Icon name="archive" /> Archived tabs</h2>
       <div className="ctl-row" style={{ paddingTop: 0 }}>
         <div><b>Archive tabs unused for</b><p className="muted">Pinned and playing tabs stay open.</p></div>
-        <select value={settings.archiveAfterHours} onChange={(e) => call('setSettings', { archiveAfterHours: +e.target.value })}>
-          {ARCHIVE_CHOICES.map(([h, l]) => <option key={h} value={h}>{l}</option>)}
-        </select>
+        <Dropdown className="inline" value={String(settings.archiveAfterHours)} onChange={(v) => call('setSettings', { archiveAfterHours: +v })}
+          choices={ARCHIVE_CHOICES.map(([h, l]) => ({ value: String(h), label: String(l) }))} />
       </div>
       <input className="search" placeholder="Search archived tabs" value={q} onChange={(e) => setQ(e.target.value)} />
       <ul>

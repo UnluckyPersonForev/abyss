@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { subscribe, togglePause, stop, setRate, skip, type ReadState } from '../readAloud'
 import { Icon } from './Icon'
+import Dropdown from './Dropdown'
 
 const RATES = [0.8, 1, 1.25, 1.5, 1.75, 2]
 
@@ -16,9 +17,8 @@ export default function ReadAloudBar() {
       <button className="icon-btn" title="Back one sentence" onClick={() => skip(-1)}><Icon name="back" size={14} /></button>
       <button className="icon-btn" title={s.paused ? 'Resume' : 'Pause'} onClick={togglePause}><Icon name={s.paused ? 'play' : 'pause'} size={14} /></button>
       <button className="icon-btn" title="Forward one sentence" onClick={() => skip(1)}><Icon name="forward" size={14} /></button>
-      <select value={s.rate} onChange={(e) => setRate(+e.target.value)} title="Speed">
-        {RATES.map((r) => <option key={r} value={r}>{r}×</option>)}
-      </select>
+      <Dropdown className="inline" value={String(s.rate)} onChange={(v) => setRate(+v)} title="Speed"
+        choices={RATES.map((r) => ({ value: String(r), label: r + '×' }))} />
       <button className="icon-btn" title="Stop" onClick={stop}><Icon name="x" size={14} /></button>
     </div>
   )
