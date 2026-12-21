@@ -21,6 +21,46 @@ export async function readable(wc: WebContents): Promise<PageContent> {
   return { title: wc.getTitle(), url: wc.getURL(), text, kind: 'page', lang: await wc.executeJavaScript('document.documentElement.lang || ""', true).catch(() => '') }
 }
 
+// ---- Google Docs / Slides / Sheets: the whole file through Google's own export, no scrolling ----
+export type GoogleKind = 'document' | 'presentation' | 'spreadsheets'
+export function googleFile(url: string): { kind: GoogleKind; id: string; gid?: string } | null {
+  const m = /^https:\/\/docs\.google\.com\/(document|presentation|spreadsheets)\/(?:u\/\d+\/)?d\/([\w-]{20,})/.exec(url)
+  if (!m) return null
+  return { kind: m[1] as GoogleKind, id: m[2], gid: /[#&?]gid=(\d+)/.exec(url)?.[1] }
+}
+export const googleLabel = (k: GoogleKind) => (k === 'presentation' ? 'Google Slides' : k === 'document' ? 'Google Docs' : 'Google Sheets')
+
+export interface GoogleExport { title: string; url: string; text?: string; pdf?: string; what: string }
+
+/** Downloads the whole file with the tab's own Google sign-in. Slides come as PDF (layout and pictures
+ *  included), Docs as text (as PDF when asked), Sheets as CSV of the open sheet. */
+export async function googleExport(fetcher: (u: string) => Promise<Response>, url: string, title: string, asPdf: boolean): Promise<GoogleExport> {
+  const f = googleFile(url)
+  if (!f) throw new Error('This tab is not a Google Docs, Slides or Sheets file.')
+  const base = `https://docs.google.com/${f.kind}/d/${f.id}`
+  const name = title.replace(/ - Google (Docs|Slides|Sheets)$/, '')
+  const get = async (u: string) => {
+    const r = await fetcher(u)
+    const type = (r.headers.get('content-type') || '').split(';')[0]
+    if (!r.ok || type === 'text/html') throw new Error(`Google didn't let Abyss download this file (${r.status}). Make sure you are signed in in this tab and the owner hasn't turned off downloading.`)
+    return { r, type }
+  }
+  if (f.kind === 'spreadsheets') {
+    const { r } = await get(`${base}/export?format=csv${f.gid ? '&gid=' + f.gid : ''}`)
+    return { title: name, url, text: (await r.text()).slice(0, MAX * 2), what: 'the open sheet as CSV' }
+  }
+  // Slides take /export/<fmt>, Docs take /export?format=<fmt>
+  const exp = (fmt: string) => (f.kind === 'presentation' ? `${base}/export/${fmt}` : `${base}/export?format=${fmt}`)
+  if (f.kind === 'presentation' || asPdf) {
+    const { r } = await get(exp('pdf'))
+    const buf = Buffer.from(await r.arrayBuffer())
+    if (buf.length < 25e6) return { title: name, url, pdf: 'data:application/pdf;base64,' + buf.toString('base64'), what: f.kind === 'presentation' ? 'all slides' : 'all pages' }
+    // too big to send as PDF: fall back to the text of every slide/page
+  }
+  const { r } = await get(exp('txt'))
+  return { title: name, url, text: (await r.text()).slice(0, MAX * 3), what: f.kind === 'presentation' ? 'the text of all slides' : 'all pages' }
+}
+
 export const isVideo = (url: string) => /^https:\/\/(www\.|m\.)?youtube\.com\/(watch|shorts\/)/i.test(url) || /^https:\/\/youtu\.be\//i.test(url)
 
 // YouTube (Dec 2026): caption files and the transcript API now need an anti-bot token, so we do what

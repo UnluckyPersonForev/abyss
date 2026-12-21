@@ -129,6 +129,8 @@ export default function App() {
   const holdOverlay = useCallback((on: boolean) => setOverlayReq((n) => Math.max(0, n + (on ? 1 : -1))), [])
 
   const active = state.tabs.find((t) => t.id === state.activeId) ?? null
+  const isGoogleFile = (u: string) => /^https:\/\/docs\.google\.com\/(document|presentation|spreadsheets)\//.test(u)
+  const gTabs = state.tabs.filter((t) => isGoogleFile(t.url) && t.spaceId === state.activeSpace)
   const splitPair = state.split && active && state.split.includes(active.id) && !state.fullscreen ? state.split : null
   const togglePanel = (p: PanelId) => { sfx.click(); setPanel((cur) => (cur === p ? null : p)) }
 
@@ -170,7 +172,7 @@ export default function App() {
         <div className="workspace">
           <div className="content" ref={contentRef}>
             {active && isInternal(active.url) && (active.url.startsWith('abyss://games') ? <GameHub />
-              : active.url.startsWith('abyss://ai') ? <div className="ai-page"><AiPanel full msgs={aiMsgs} setMsgs={setAiMsgs} attach={aiAttach} setAttach={setAiAttach} /></div>
+              : active.url.startsWith('abyss://ai') ? <div className="ai-page"><AiPanel full msgs={aiMsgs} setMsgs={setAiMsgs} attach={aiAttach} setAttach={setAiAttach} gTabs={gTabs} /></div>
               : <NewTab settings={settings} stats={stats} />)}
             {active?.sleeping && (
               <div className="sleeping">
@@ -207,7 +209,7 @@ export default function App() {
               {panel === 'passwords' && <PasswordsPanel settings={settings} />}
               {panel === 'archive' && <ArchivePanel settings={settings} />}
               {panel === 'sound' && <SoundPanel tab={active} />}
-              {panel === 'ai' && <AiPanel msgs={aiMsgs} setMsgs={setAiMsgs} attach={aiAttach} setAttach={setAiAttach} onExpand={() => { setPanel(null); call('openAiPage') }} />}
+              {panel === 'ai' && <AiPanel msgs={aiMsgs} setMsgs={setAiMsgs} attach={aiAttach} setAttach={setAiAttach} onExpand={() => { setPanel(null); call('openAiPage') }} gTabs={gTabs.filter((t) => t.id === active?.id)} />}
               <button className="panel-close" title="Close panel" onClick={() => setPanel(null)}>✕</button>
             </aside>
           )}

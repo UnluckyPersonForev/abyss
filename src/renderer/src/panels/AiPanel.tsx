@@ -55,11 +55,16 @@ const MODELS = [['claude-opus-5-5', 'Opus 5.5 · smartest'], ['claude-sonnet-5-5
 
 const QUICK = ['Explain this', 'Summarize this page', 'Translate to English', 'Solve / answer this', 'What should I click?']
 
-export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpand }: {
+type GTab = { id: number; title: string; url: string }
+const gKind = (url: string) => /docs\.google\.com\/(document|presentation|spreadsheets)\//.exec(url)?.[1]
+const gLabel = (url: string) => ({ presentation: 'slides', document: 'doc', spreadsheets: 'sheet' } as Record<string, string>)[gKind(url) ?? ''] ?? 'file'
+
+export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpand, gTabs = [] }: {
   msgs: AiMsg[]; setMsgs: (f: (m: AiMsg[]) => AiMsg[]) => void
   attach: AiAttach | null; setAttach: (a: AiAttach | null) => void
   full?: boolean // shown as the abyss://ai page instead of the side panel
   onExpand?: () => void
+  gTabs?: GTab[] // Google Docs / Slides / Sheets tabs the AI can read whole (side panel: just the active one)
 }) {
   const [st, setSt] = useState<AiState | null>(null)
   const [q, setQ] = useState('')
@@ -191,6 +196,14 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
     await send('Compare these pages. Start with a one-line verdict, then a short table of the differences that matter, then which one fits which need.', { docs, label: 'Compare ' + docs.length + ' tabs: ' + docs.map((d) => d.title).join(' · ') })
   })
   const readAloud = () => runTool('read', () => readActiveTab())
+  // Whole Google file as an attachment: every slide / page without scrolling through it.
+  const attachGoogle = (t: GTab) => runTool('g' + t.id, async () => {
+    const g = await call<{ title: string; text?: string; pdf?: string; what: string }>('aiGoogleFile', t.id)
+    const name = g.title + (g.pdf ? '.pdf' : '.txt')
+    setFiles((l) => [...l.filter((f) => f.name !== name), g.pdf ? { name, kind: 'pdf', url: g.pdf } : { name, kind: 'text', url: '', text: g.text }])
+    setFileErr('')
+    input.current?.focus()
+  })
 
   if (!st) return null
   const hasKey = st.provider === 'claude' ? st.hasClaude : st.hasGemini
@@ -274,6 +287,16 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
                 <label key={t.id}><input type="checkbox" checked={t.on} onChange={(e) => setPicking(picking.map((x) => (x.id === t.id ? { ...x, on: e.target.checked } : x)))} /> {t.title}</label>
               ))}
               <div className="sc-actions"><button className="btn" onClick={() => setPicking(null)}>Cancel</button><button className="btn primary" onClick={runCompare}>Compare</button></div>
+            </div>
+          )}
+          {gTabs.length > 0 && (
+            <div className="ai-google">
+              {gTabs.map((t) => (
+                <button key={t.id} onClick={() => attachGoogle(t)} disabled={busy || !!tool} title={'Give the AI the whole ' + gLabel(t.url) + ': ' + t.title}>
+                  <Icon name="doc" size={14} />
+                  <span>{tool === 'g' + t.id ? 'Downloading…' : `Attach whole ${gLabel(t.url)}${full ? ': ' + t.title.replace(/ - Google (Docs|Slides|Sheets)$/, '') : ''}`}</span>
+                </button>
+              ))}
             </div>
           )}
           <div className={'ai-tools' + (full ? ' full' : '')}>

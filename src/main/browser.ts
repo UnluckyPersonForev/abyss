@@ -688,6 +688,11 @@ export class Browser {
     this.send('ai-attach', { image, page: { title: t.title, url: t.url } })
   }
 
+  googleExport(t: Tab, asPdf: boolean): Promise<content.GoogleExport> {
+    const ses = this.sessionFor(t.identity)
+    return content.googleExport((u) => ses.fetch(u, { credentials: 'include' }), t.url, t.title, asPdf)
+  }
+
   async aiImage(tab: Tab, src: string): Promise<void> {
     try {
       const r = await this.sessionFor(tab.spaceId).fetch(src)
@@ -1308,7 +1313,17 @@ export class Browser {
     pageContent: async (tabId?: number) => {
       const t = tabId ? this.tabs.find((x) => x.id === tabId) : this.active
       if (!t?.wc || isInternal(t.url)) throw new Error('Open a web page first.')
+      if (content.googleFile(t.url)) { // the whole Doc / deck, not just what is on screen
+        const g = await this.googleExport(t, false).catch(() => null)
+        if (g?.text) return { title: g.title, url: t.url, text: g.text, kind: 'page' as const }
+      }
       return content.readable(t.wc)
+    },
+    // A Google Docs / Slides / Sheets tab, downloaded whole for the AI.
+    aiGoogleFile: (tabId: number, asPdf?: boolean) => {
+      const t = this.tabs.find((x) => x.id === tabId)
+      if (!t) throw new Error('That tab is closed.')
+      return this.googleExport(t, !!asPdf)
     },
     videoContent: async () => {
       const t = this.active

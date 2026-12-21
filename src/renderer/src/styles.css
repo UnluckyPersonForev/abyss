@@ -915,3 +915,11 @@ browser-action-list.ext-actions::part(badge) { font: 600 9px var(--mono); }
 .ai-panel.full .ai-msg img { max-width: 520px; }
 .ai-panel.full .ai-input textarea { max-height: 260px; }
 .ai-tools.full { grid-template-columns: 1fr; justify-items: start; }
+
+.ai-google { display: flex; flex-direction: column; gap: 5px; margin-bottom: 6px; }
+.ai-google button { display: flex; align-items: center; gap: 7px; padding: 7px 10px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--accent-2) 55%, var(--line)); background: color-mix(in srgb, var(--accent-2) 10%, var(--bg-2)); font-size: 12px; color: var(--text); text-align: left; }
+.ai-google button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-google button .ico { color: var(--accent-2); flex: none; }
+.ai-google button:hover:not(:disabled) { border-color: var(--accent-2); }
+.ai-google button:disabled { opacity: .5; }
+.ai-panel.full .ai-google { flex-direction: row; flex-wrap: wrap; }
