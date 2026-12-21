@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { call, on, isInternal, type DockState, type PeekInfo, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Stats, type TabInfo, type VpnState } from './api'
-import { applyTheme, setCustomThemes, themeById, type Theme, type ThemeSpec } from './themes'
+import { applyTheme, fromSpec, setCustomThemes, themeById, type Theme, type ThemeSpec } from './themes'
 import ThemeStudio from './components/ThemeStudio'
 import { setSounds, sfx } from './sounds'
 import Sidebar from './components/Sidebar'
@@ -73,6 +73,7 @@ export default function App() {
       on('permission', (p: PermissionAsk) => setPerms((l) => [...l, p])),
       on('ai-attach', (a: AiAttach) => { sfx.sonar(); setAiAttach(a); setPanel('ai') }),
       on('ai-open-panel', () => setPanel('ai')),
+      on('ai-theme', (spec: ThemeSpec) => call('themeSave', fromSpec(spec), true)), // the AI's create_theme
       on('ai-confirm', (c: { id: number; question: string }) => { setAiConfirm(c); setPanel('ai') }),
       on('ai-busy', (b: boolean) => { if (!b) setAiConfirm(null) }),
       on('command', (cmd: string) => {

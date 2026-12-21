@@ -1001,3 +1001,13 @@ browser-action-list.ext-actions::part(badge) { font: 600 9px var(--mono); }
 .profile-btn:hover, .profile-btn.open { background: var(--panel); border-color: var(--line); }
 .profile-btn .profile-name { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .profile-btn .ico { color: var(--muted); flex: none; }
+
+.ai-histtabs { margin-bottom: 0; }
+.ai-skill-edit { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; }
+.ai-skill-edit input, .ai-skill-edit textarea { width: 100%; box-sizing: border-box; padding: 7px 9px; border-radius: 8px; background: var(--bg-2); border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 12.5px; outline: none; }
+.ai-skill-edit input:focus, .ai-skill-edit textarea:focus { border-color: var(--accent); }
+.ai-skill-edit textarea { flex: 1; min-height: 180px; resize: none; line-height: 1.45; }
+.ai-skillhint { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; padding: 4px; border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line); }
+.ai-skillhint button { display: flex; gap: 8px; align-items: baseline; padding: 5px 8px; border-radius: 7px; text-align: left; font-size: 12px; color: var(--text); }
+.ai-skillhint button:hover { background: var(--panel-2); }
+.ai-skillhint span { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

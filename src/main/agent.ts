@@ -4,6 +4,7 @@
 // React, Gmail or Google Docs react as they would to the user. Risky clicks wait for the user.
 import type { WebContents } from 'electron'
 import * as canvas from './canvas'
+import * as skills from './skills'
 
 export interface AgentTab { id: number; title: string; url: string; active: boolean }
 /** What the agent needs from the browser (implemented in browser.ts). */
@@ -16,6 +17,8 @@ export interface AgentHost {
   confirm(question: string): Promise<boolean>
   /** The page of an open Canvas (school) tab, for read-only API calls. */
   canvas(): Promise<WebContents>
+  /** The browser's own features (settings, tabs, spaces, profiles, themes, VPN, history…); returns a short report. */
+  browser(action: string, a: Record<string, any>): Promise<string>
 }
 export interface ToolResult { text: string; image?: string; error?: boolean }
 
@@ -59,6 +62,45 @@ export const TOOLS: { name: string; description: string; input_schema: Record<st
   { name: 'screenshot', description: 'See the visible part of a tab as an image. Use it when the controls list is not enough (pictures, charts, canvas editors).', input_schema: { type: 'object', properties: { tab_id: tabId }, required: ['tab_id'] } }
 ]
 
+// Tools that work on the browser itself and on skills; available in every chat, not only in Agent mode.
+export const BROWSER_ACTIONS = [
+  'state', 'settings', 'set_settings', 'activate_tab', 'close_tab', 'reopen_closed_tab', 'pin_tab', 'mute_tab', 'sleep_tab', 'duplicate_tab', 'move_tab_to_space', 'split_with', 'unsplit', 'zoom',
+  'create_space', 'update_space', 'switch_space', 'delete_space', 'create_profile', 'update_profile', 'set_default_profile', 'delete_profile',
+  'themes', 'create_theme', 'delete_theme', 'bookmarks', 'bookmark_active_tab', 'history', 'search_visited_pages', 'clear_history', 'clear_downloads', 'clear_page_text',
+  'vpn_status', 'vpn_servers', 'vpn_connect', 'vpn_disconnect', 'check_updates', 'extensions', 'open_game_hub'
+]
+export const POWER_TOOLS: typeof TOOLS = [
+  {
+    name: 'browser',
+    description: `Use and change the Abyss browser itself. Actions:
+state (tabs in every Space, Spaces, profiles, which profile new tabs use) · settings (current settings) · set_settings json={"theme"|"sounds"|"tabLayout":"top|side"|"searchEngine":"duckduckgo|google|brave|bing"|"adblock"|"archiveAfterHours"|"rememberPageText"|"offerPasswords"|"appRail"|"aiSelectMenu"|"limits":{"ramOn","ramMB","cpuOn","cpuPct","netOn","netKBs","sleepAfterMin","gameMode"}}
+activate_tab|close_tab|pin_tab|mute_tab|sleep_tab|duplicate_tab tab_id · reopen_closed_tab · move_tab_to_space tab_id space_id · split_with tab_id (side by side with the active tab) · unsplit · zoom on=true (in) / false (out)
+create_space name color · update_space space_id name color profile_id · switch_space space_id · delete_space space_id
+create_profile name color · update_profile profile_id name color on (VPN for that profile) · set_default_profile profile_id (new tabs in the current Space open as it) · delete_profile profile_id
+themes · create_theme json=<theme JSON as described for abyss-theme blocks> (saves and applies it) · delete_theme name
+bookmarks · bookmark_active_tab · history query · search_visited_pages query (full text of pages visited before) · clear_history · clear_downloads · clear_page_text
+vpn_status · vpn_servers · vpn_connect name (server id, optional) · vpn_disconnect · check_updates · extensions · open_game_hub
+Deleting and clearing ask the user first. Passwords and API keys are not reachable.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: BROWSER_ACTIONS },
+        tab_id: { type: 'integer' }, space_id: { type: 'string' }, profile_id: { type: 'string' },
+        name: { type: 'string' }, color: { type: 'string', description: '#rrggbb' }, query: { type: 'string' }, on: { type: 'boolean' },
+        json: { type: 'string', description: 'A JSON object, for set_settings and create_theme.' }
+      },
+      required: ['action']
+    }
+  },
+  {
+    name: 'skill_save',
+    description: 'Save a skill: reusable instructions for a kind of task, so you can do it the same way later. Write it for a future you with no memory of this chat: when to use it, the steps, which tools and settings to use, and what the user prefers. Saving under an existing name replaces it.',
+    input_schema: { type: 'object', properties: { name: { type: 'string', description: 'short-kebab-case' }, description: { type: 'string', description: 'One line: what it does and when to use it.' }, instructions: { type: 'string' } }, required: ['name', 'description', 'instructions'] }
+  },
+  { name: 'skill_read', description: 'Load the full instructions of a saved skill before doing that kind of task.', input_schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
+  { name: 'skill_delete', description: 'Delete a saved skill (the user is asked first).', input_schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } }
+]
+
 /** Short description of a step for the chat, e.g. → Typing "hello" in tab 3. */
 export function describe(name: string, a: Record<string, any>): string {
   const q = (s: unknown) => '"' + String(s ?? '').replace(/[_*`]/g, ' ').slice(0, 60) + '"'
@@ -74,6 +116,10 @@ export function describe(name: string, a: Record<string, any>): string {
     case 'open_tab': return `Opening ${q(a.url)} in a new tab`
     case 'screenshot': return `Looking at tab ${a.tab_id}`
     case 'canvas': return `Checking Canvas ${q(String(a.path ?? '').split('?')[0])}`
+    case 'browser': return `Browser: ${String(a.action ?? '').replace(/_/g, ' ')}${a.name ? ' ' + q(a.name) : a.query ? ' ' + q(a.query) : ''}`
+    case 'skill_save': return `Saving skill ${q(a.name)}`
+    case 'skill_read': return `Using skill ${q(a.name)}`
+    case 'skill_delete': return `Deleting skill ${q(a.name)}`
     default: return name
   }
 }
@@ -176,6 +222,21 @@ export async function runTool(host: AgentHost, name: string, a: Record<string, a
     if (name === 'open_tab') {
       const id = await host.open(String(a.url))
       return { text: `Opened tab ${id}. Call read_page to see it.` }
+    }
+    if (name === 'browser') return { text: await host.browser(String(a.action), a) }
+    if (name === 'skill_save') { const s = skills.save(a.name, a.description, a.instructions); return { text: `Saved skill "${s.name}". The user can run it later with /${s.name}.` } }
+    if (name === 'skill_read') {
+      const s = skills.get(String(a.name))
+      return s ? { text: `Skill ${s.name} — ${s.description}
+
+${s.instructions}` } : { text: `No skill called "${a.name}". Saved skills:
+${skills.index()}`, error: true }
+    }
+    if (name === 'skill_delete') {
+      if (!skills.get(String(a.name))) return { text: `No skill called "${a.name}".`, error: true }
+      if (!(await host.confirm(`Delete the skill "${a.name}"?`))) return { text: 'The user kept the skill.', error: true }
+      skills.remove(String(a.name))
+      return { text: `Deleted skill "${a.name}".` }
     }
     if (name === 'canvas') {
       const data = await canvas.api(await host.canvas(), String(a.path), 3)

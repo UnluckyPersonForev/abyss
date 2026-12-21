@@ -13,6 +13,7 @@ import * as vpn from './vpn'
 import * as control from './control'
 import * as ai from './ai'
 import * as canvas from './canvas'
+import * as skills from './skills'
 import { runTool, type AgentHost } from './agent'
 import * as updater from './updater'
 import * as importer from './importer'
@@ -709,7 +710,137 @@ export class Browser {
   // ---------- agent mode: what the AI may do with the tabs (tools live in agent.ts) ----------
   private confirms = new Map<number, (ok: boolean) => void>()
   private confirmSeq = 1
+  // ---------- the AI's "browser" tool: the browser's own features, by action name (list in agent.ts) ----------
+  private async browserAction(action: string, a: Record<string, any>, confirm: (q: string) => Promise<boolean>): Promise<string> {
+    const j = (x: unknown) => JSON.stringify(x)
+    const tab = () => {
+      const t = this.tabs.find((x) => x.id === Number(a.tab_id))
+      if (!t) throw new Error(`No tab ${a.tab_id}. Use action state to see the tabs.`)
+      return t
+    }
+    const space = () => {
+      const s = this.spaces.find((x) => x.id === a.space_id || x.name.toLowerCase() === String(a.space_id ?? '').toLowerCase())
+      if (!s) throw new Error(`No Space "${a.space_id}". Use action state.`)
+      return s
+    }
+    const profile = () => {
+      const p = this.accounts.find((x) => x.id === a.profile_id || x.name.toLowerCase() === String(a.profile_id ?? '').toLowerCase())
+      if (!p) throw new Error(`No profile "${a.profile_id}". Use action state.`)
+      return p
+    }
+    const parsed = () => {
+      try { return JSON.parse(String(a.json ?? '')) } catch { throw new Error('json must be a JSON object.') }
+    }
+    const ask = async (q: string) => { if (!(await confirm(q))) throw new Error('The user said no. Ask them what to do instead.') }
+    switch (action) {
+      case 'state': return j({
+        current_space: this.activeSpace,
+        new_tabs_open_as: this.defaultIdentity(this.activeSpace),
+        spaces: this.spaces.map((s) => ({ id: s.id, name: s.name, color: s.color, profile: this.defaultIdentity(s.id) })),
+        profiles: this.accounts.map((p) => ({ id: p.id, name: p.name, color: p.color, vpn: p.vpn, google: p.google?.email })),
+        tabs: this.tabs.map((t) => ({ id: t.id, space: t.spaceId, profile: t.identity, title: t.title, url: t.url, active: t === this.active, pinned: t.pinned, muted: t.muted, asleep: t.sleeping }))
+      })
+      case 'settings': {
+        const { customThemes, shortcuts, hiddenTiles, welcomed, ...rest } = this.settings
+        return j({ ...rest, customThemes: (customThemes ?? []).map((t) => t.name) })
+      }
+      case 'set_settings': {
+        const p = parsed()
+        const ok: Partial<Settings> = {}
+        const bools = ['sounds', 'adblock', 'rememberPageText', 'offerPasswords', 'appRail', 'aiSelectMenu'] as const
+        for (const k of bools) if (typeof p[k] === 'boolean') (ok as any)[k] = p[k]
+        if (typeof p.theme === 'string') {
+          const ids = ['abyss', 'ion', 'cartridge', 'aurora', 'synthwave', 'pixel', 'chamber', 'frost', ...(this.settings.customThemes ?? []).map((t) => t.id)]
+          const byName = (this.settings.customThemes ?? []).find((t) => t.name.toLowerCase() === p.theme.toLowerCase())?.id
+          const id = ids.includes(p.theme) ? p.theme : byName ?? (p.theme.toLowerCase() === '8-bit' ? 'pixel' : p.theme.toLowerCase() === 'test chamber' ? 'chamber' : p.theme.toLowerCase())
+          if (!ids.includes(id)) throw new Error('Unknown theme. Use action themes to list them.')
+          ok.theme = id
+        }
+        if (p.tabLayout === 'top' || p.tabLayout === 'side') ok.tabLayout = p.tabLayout
+        if (['duckduckgo', 'google', 'brave', 'bing'].includes(p.searchEngine)) ok.searchEngine = p.searchEngine
+        if (Number.isFinite(p.archiveAfterHours)) ok.archiveAfterHours = Math.max(0, Math.min(720, Number(p.archiveAfterHours)))
+        if (p.limits && typeof p.limits === 'object') {
+          const L = { ...this.settings.limits }
+          for (const [k, v] of Object.entries(p.limits)) if (k in L && typeof v === typeof (L as any)[k]) (L as any)[k] = v
+          ok.limits = L
+        }
+        if (!Object.keys(ok).length) throw new Error('Nothing to change: unknown keys or wrong value types.')
+        this.api.setSettings(ok)
+        return 'Changed: ' + j(ok)
+      }
+      case 'activate_tab': { const t = tab(); if (t.spaceId !== this.activeSpace) this.api.switchSpace(t.spaceId); this.activate(t.id); return 'Done.' }
+      case 'close_tab': tab(); this.api.close(Number(a.tab_id)); return 'Closed (reopen_closed_tab brings it back).'
+      case 'reopen_closed_tab': this.api.reopenClosed(); return 'Done.'
+      case 'pin_tab': tab(); this.api.togglePin(Number(a.tab_id)); return 'Pin toggled.'
+      case 'mute_tab': tab(); this.api.toggleMute(Number(a.tab_id)); return 'Mute toggled.'
+      case 'sleep_tab': tab(); this.api.sleepTab(Number(a.tab_id)); return 'Put to sleep.'
+      case 'duplicate_tab': tab(); this.api.duplicate(Number(a.tab_id)); return 'Duplicated.'
+      case 'move_tab_to_space': tab(); this.api.moveTabToSpace(Number(a.tab_id), space().id); return 'Moved.'
+      case 'split_with': tab(); this.api.splitWith(Number(a.tab_id)); return 'Split view on.'
+      case 'unsplit': this.api.unsplit(); return 'Split view off.'
+      case 'zoom': this.api.zoom(a.on === false ? -1 : 1); return 'Zoomed.'
+      case 'create_space': { const s = this.api.addSpace(String(a.name || 'Space'), String(a.color || '#22d3ee')); return 'Created Space ' + j({ id: s.id, name: s.name }) }
+      case 'update_space': {
+        const s = space()
+        const p: Partial<Space> = {}
+        if (a.name) p.name = String(a.name).slice(0, 40)
+        if (/^#[0-9a-f]{6}$/i.test(a.color ?? '')) p.color = a.color
+        if (a.profile_id) p.account = profile().id
+        await this.api.updateSpace(s.id, p)
+        return 'Updated.'
+      }
+      case 'switch_space': this.api.switchSpace(space().id); return 'Switched.'
+      case 'delete_space': { const s = space(); await ask(`Delete the Space "${s.name}" and close its tabs?`); this.api.removeSpace(s.id); return 'Deleted.' }
+      case 'create_profile': { const p = this.api.addAccount(String(a.name || 'Profile'), /^#[0-9a-f]{6}$/i.test(a.color ?? '') ? a.color : undefined); return 'Created profile ' + j({ id: p.id, name: p.name }) }
+      case 'update_profile': {
+        const p = profile()
+        const patch: Record<string, unknown> = {}
+        if (a.name) patch.name = String(a.name).slice(0, 40)
+        if (/^#[0-9a-f]{6}$/i.test(a.color ?? '')) patch.color = a.color
+        if (typeof a.on === 'boolean') patch.vpn = a.on
+        await this.api.updateAccount(p.id, patch)
+        return 'Updated.'
+      }
+      case 'set_default_profile': { const p = profile(); await this.api.updateSpace(this.activeSpace, { account: p.id }); return `New tabs in this Space now open as ${p.name}.` }
+      case 'delete_profile': {
+        const p = profile()
+        await ask(`Delete the profile "${p.name}"? Its logins, cookies and site data are erased.`)
+        await this.api.removeAccount(p.id)
+        return 'Deleted.'
+      }
+      case 'themes': return j({ current: this.settings.theme, built_in: ['abyss', 'ion', 'cartridge', 'aurora', 'synthwave', 'pixel (8-Bit)', 'chamber (Test Chamber)', 'frost'], yours: (this.settings.customThemes ?? []).map((t) => ({ id: t.id, name: t.name })) })
+      case 'create_theme': this.send('ai-theme', parsed()); return 'Created and applied (the user can edit it in Settings > Theme).'
+      case 'delete_theme': {
+        const t = (this.settings.customThemes ?? []).find((x) => x.name.toLowerCase() === String(a.name ?? '').toLowerCase() || x.id === a.name)
+        if (!t) throw new Error('No theme of yours by that name. Built-in themes cannot be deleted.')
+        await ask(`Delete your theme "${t.name}"?`)
+        this.api.themeDelete(t.id)
+        return 'Deleted.'
+      }
+      case 'bookmarks': return j(store.bookmarks().slice(0, 200))
+      case 'bookmark_active_tab': return this.api.toggleBookmark() ? 'Bookmarked.' : 'Bookmark removed (or no web page in front).'
+      case 'history': {
+        const q = String(a.query ?? '').toLowerCase()
+        return j(store.recentHistory(2000).filter((h) => !q || (h.title + ' ' + h.url).toLowerCase().includes(q)).slice(0, 60).map((h) => ({ ...h, last: new Date(h.last).toLocaleString() })))
+      }
+      case 'search_visited_pages': return j(store.searchPages(String(a.query ?? ''), 15))
+      case 'clear_history': await ask('Clear all browsing history?'); store.clearHistory(); return 'History cleared.'
+      case 'clear_downloads': this.api.clearDownloads(); return 'Finished downloads removed from the list (files stay on disk).'
+      case 'clear_page_text': await ask('Forget the remembered text of every page you visited (Search everything)?'); store.clearPages(); return 'Cleared.'
+      case 'vpn_status': return j(vpn.vpnState())
+      case 'vpn_servers': return j((await vpn.servers()).slice(0, 80))
+      case 'vpn_connect': return j(await vpn.connect(a.name ? String(a.name) : undefined))
+      case 'vpn_disconnect': return j(await vpn.disconnect())
+      case 'check_updates': return j(updater.check())
+      case 'extensions': return j(ext.list())
+      case 'open_game_hub': this.api.openGameHub(); return 'Opened.'
+    }
+    throw new Error('Unknown action ' + action)
+  }
+
   private agentHost(): AgentHost {
+    // eslint-disable-next-line prefer-const
+    let host: AgentHost
     const loaded = async (t: Tab) => {
       for (let i = 0; i < 50 && t.wc && t.wc.isLoading(); i++) await new Promise((r) => setTimeout(r, 200))
     }
@@ -718,7 +849,7 @@ export class Browser {
       if (!t || isInternal(t.url)) throw new Error(`There is no web page open in tab ${id}. Call list_tabs.`)
       return t
     }
-    return {
+    host = {
       tabs: () => this.tabs.filter((t) => t.spaceId === this.activeSpace && !isInternal(t.url)).map((t) => ({ id: t.id, title: t.title, url: t.url, active: t === this.active })),
       show: async (id) => {
         const t = find(id)
@@ -740,6 +871,7 @@ export class Browser {
       },
       navigate: (id, url) => { find(id).navigate(this.resolveInput(url)); this.pushState() },
       canvas: () => this.canvasPage(),
+      browser: (action, a) => this.browserAction(action, a, (q) => host.confirm(q)),
       confirm: (question) => new Promise<boolean>((resolve) => {
         const id = this.confirmSeq++
         this.confirms.set(id, resolve)
@@ -747,6 +879,7 @@ export class Browser {
         this.send('ai-confirm', { id, question })
       })
     }
+    return host
   }
 
   /** A Canvas tab to run API reads in: the given one, the active one, or any in this Space (woken if asleep). */
@@ -1439,6 +1572,9 @@ export class Browser {
     aiCapture: () => this.aiCapture(),
     aiSetModel: (m: string) => ai.setClaudeModel(String(m)),
     aiTheme: (description: string) => ai.makeTheme(String(description)),
+    skillsList: () => skills.list(),
+    skillSave: (name: string, description: string, instructions: string) => skills.save(name, description, instructions),
+    skillDelete: (name: string) => skills.remove(String(name)),
     // custom themes (validated again in the UI by themes.fromSpec before they are built)
     themeSave: (t: CustomTheme, apply = true) => {
       if (!t || typeof t.id !== 'string' || !t.id.startsWith('custom-') || typeof t.vars !== 'object') throw new Error('Not a theme.')

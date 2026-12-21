@@ -7,7 +7,8 @@ import { app } from 'electron'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { readJson, readSecret, writeJson, writeSecret } from './store'
-import { TOOLS, describe, runTool, type AgentHost, type ToolResult } from './agent'
+import { POWER_TOOLS, TOOLS, describe, runTool, type AgentHost, type ToolResult } from './agent'
+import * as skills from './skills'
 
 export type Provider = 'claude' | 'gemini'
 interface Keys { provider: Provider; claude?: string; gemini?: string; claudeModel?: string }
@@ -259,22 +260,25 @@ export async function ask(q: Ask, onDelta: (t: string) => void): Promise<void> {
   // Documents go first, the question last (long-context prompts work best that way).
   const docs = (q.docs ?? []).map((d, n) =>
     `<document index="${n + 1}" kind="${d.kind ?? 'page'}">\n<title>${d.title}</title>\n<url>${d.url}</url>\n<text>\n${d.text}\n</text>\n</document>`).join('\n\n')
+  // "/name rest" runs a saved skill
+  const sk = /^\/([\w-]+)\s*([\s\S]*)$/.exec(q.text.trim())
+  const text = sk && skills.get(sk[1]) ? `Use the skill "${skills.slug(sk[1])}": load it with skill_read and follow it.${sk[2] ? '\n\n' + sk[2] : ''}` : q.text.trim()
   const prompt = (docs ? docs + '\n\n' : '') +
-    (q.page && q.image ? `Page: ${q.page.title}\nAddress: ${q.page.url}\n\n` : '') + (q.text.trim() || 'What is on this screen? Explain the important part.')
+    (q.page && q.image ? `Page: ${q.page.title}\nAddress: ${q.page.url}\n\n` : '') + (text || 'What is on this screen? Explain the important part.')
   const att = [q.image, ...(q.att ?? [])].filter((u): u is string => !!u)
     .map((u) => /^data:((?:image\/[\w+.-]+)|application\/pdf);base64,(.*)$/.exec(u))
     .filter((m): m is RegExpExecArray => !!m)
   busy = true
   halt = false
   try {
-    if (q.agent) {
-      if (!host) throw new Error('Agent mode is not ready yet.')
-      const tabs = host.tabs().map((t) => `tab ${t.id}${t.active ? ' (in front)' : ''}: ${t.title} — ${t.url}`).join('\n')
-      const p = `Open tabs:\n${tabs || '(no web pages open)'}\n\n${prompt}`
-      if (keys().provider === 'claude') await agentClaude(key, p, att, onDelta)
-      else await agentGemini(key, p, att, onDelta)
-    } else if (keys().provider === 'claude') await askClaude(key, prompt, att, onDelta)
-    else await askGemini(key, prompt, att, onDelta, q.video)
+    // Every chat can use the browser and skill tools; Agent mode adds the tools that work inside pages.
+    if (!host) throw new Error('The AI is not ready yet.')
+    const page = !!q.agent
+    const tabs = host.tabs().map((t) => `tab ${t.id}${t.active ? ' (in front)' : ''}: ${t.title} — ${t.url}`).join('\n')
+    const p = page ? `Open tabs:\n${tabs || '(no web pages open)'}\n\n${prompt}` : prompt
+    if (keys().provider === 'claude') await agentClaude(key, p, att, onDelta, page)
+    else if (q.video) await askGemini(key, prompt, att, onDelta, q.video) // Gemini watches the video itself; streamed, no tools
+    else await agentGemini(key, p, att, onDelta, page)
   } finally {
     busy = false
     abort = null
@@ -395,12 +399,25 @@ async function askGemini(key: string, prompt: string, att: RegExpExecArray[], on
 }
 
 // ---- agent mode: the same chat, with tools that operate the tabs (agent.ts) ----
-const CLAUDE_TOOLS = TOOLS as unknown as Anthropic.Beta.BetaToolUnion[]
-const GEMINI_TOOLS = [{
-  functionDeclarations: TOOLS.map((t) => (Object.keys((t.input_schema as { properties: object }).properties).length
+const toolsFor = (page: boolean) => (page ? [...TOOLS, ...POWER_TOOLS] : POWER_TOOLS)
+const CLAUDE_TOOLS = [...TOOLS, ...POWER_TOOLS] as unknown as Anthropic.Beta.BetaToolUnion[]
+const geminiTools = (list: typeof TOOLS) => [{
+  functionDeclarations: list.map((t) => (Object.keys((t.input_schema as { properties: object }).properties).length
     ? { name: t.name, description: t.description, parameters: t.input_schema }
     : { name: t.name, description: t.description }))
 }]
+const GEMINI_TOOLS = geminiTools([...TOOLS, ...POWER_TOOLS])
+const POWER_SYSTEM = `
+
+You can also run the browser itself with the browser tool: settings, tabs, Spaces, profiles, themes, VPN, history, bookmarks. When the user asks for a change, make it and say in a few words what you changed.
+Skills are instructions you saved earlier for a kind of task. When a task matches one below, load it with skill_read first and follow it. When the user shows you how they want something done and will want it again, or asks you to remember a way of doing it, save it with skill_save and say so.
+Saved skills:
+`
+const systemFor = (page: boolean) => (page ? AGENT_SYSTEM : SYSTEM) + POWER_SYSTEM + skills.index()
+// Tools stay declared when a chat continues without Agent mode, if its history already holds page-tool calls.
+const PAGE_TOOL_NAMES = new Set(TOOLS.map((t) => t.name))
+const hasPageCalls = (msgs: Anthropic.Beta.BetaMessageParam[]) =>
+  msgs.some((m) => Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_use' && PAGE_TOOL_NAMES.has((b as Anthropic.Beta.BetaToolUseBlock).name)))
 const hasToolTurns = () => claudeHistory.some((m) => Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_use'))
 const OLD = '[Older result removed to save space. Read the page again if you need it.]'
 const step = (name: string, input: unknown, onDelta: (t: string) => void) => onDelta(`\n\n_→ ${describe(name, (input ?? {}) as Record<string, unknown>)}_\n\n`)
@@ -415,7 +432,7 @@ function compactClaude(msgs: Anthropic.Beta.BetaMessageParam[]) {
   }
 }
 
-async function agentClaude(apiKey: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void) {
+async function agentClaude(apiKey: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void, page: boolean) {
   const client = new Anthropic({ apiKey })
   const content: Anthropic.Beta.BetaContentBlockParam[] = []
   for (const a of att) {
@@ -436,8 +453,8 @@ async function agentClaude(apiKey: string, prompt: string, att: RegExpExecArray[
       max_tokens: 16000,
       ...(claudeModel() === CLAUDE_MODEL ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
       ...(claudeModel().includes('haiku') ? {} : { output_config: { effort: 'medium' as const } }),
-      system: AGENT_SYSTEM,
-      tools: CLAUDE_TOOLS,
+      system: systemFor(page),
+      tools: (page || hasPageCalls(msgs) ? CLAUDE_TOOLS : POWER_TOOLS) as unknown as Anthropic.Beta.BetaToolUnion[],
       messages: msgs
     })
     abort = () => stream.abort()
@@ -480,7 +497,7 @@ async function agentClaude(apiKey: string, prompt: string, att: RegExpExecArray[
   claudeHistory = msgs
 }
 
-async function agentGemini(key: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void) {
+async function agentGemini(key: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void, page: boolean) {
   if (!geminiModel) geminiModel = await pickGeminiModel(key)
   const parts: any[] = att.map((a) => ({ inline_data: { mime_type: a[1], data: a[2] } }))
   parts.push({ text: prompt })
@@ -495,7 +512,7 @@ async function agentGemini(key: string, prompt: string, att: RegExpExecArray[], 
       r = await fetch(`${GEMINI}/${geminiModel}:generateContent`, {
         method: 'POST', signal: ctl.signal,
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: AGENT_SYSTEM }] }, contents, tools: GEMINI_TOOLS })
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: systemFor(page) }] }, contents, tools: geminiTools(toolsFor(page || contents.some((c) => c.parts?.some((x: any) => PAGE_TOOL_NAMES.has(x?.functionCall?.name))))) })
       })
     } catch (e: any) {
       if (e?.name === 'AbortError') break

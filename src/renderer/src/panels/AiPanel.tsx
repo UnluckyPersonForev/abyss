@@ -405,6 +405,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
               <span>{usePage ? 'Reading this page' : 'Page not included'}: <b>{pageTab.title}</b></span>
             </button>
           )}
+          {q.startsWith('/') && !q.includes(' ') && <SkillHint q={q} pick={(n) => { setQ('/' + n + ' '); input.current?.focus() }} />}
           <div className="ai-input">
             {!full && <button className="icon-btn" title="Screenshot this tab (Ctrl+Shift+A)" onClick={() => call('aiCapture')}><Icon name="camera" /></button>}
             <button className="icon-btn" title="Attach images, PDFs or text files (you can also paste or drop them)" onClick={() => picker.current?.click()}><Icon name="clip" /></button>
@@ -447,6 +448,7 @@ const when = (t: number) => {
 
 // Saved chats on the full AI page: newest first, searchable by any word in them.
 function ChatList({ current, refresh, onOpen, onNew, busy }: { current: string; refresh: number; onOpen: (id: string) => void; onNew: () => void; busy: boolean }) {
+  const [tab, setTab] = useState<'chats' | 'skills'>('chats')
   const [q, setQ] = useState('')
   const [rows, setRows] = useState<ChatRow[]>([])
   const [n, setN] = useState(0)
@@ -456,6 +458,11 @@ function ChatList({ current, refresh, onOpen, onNew, busy }: { current: string; 
   }, [q, refresh, n])
   return (
     <aside className="ai-history">
+      <div className="ai-provider ai-histtabs">
+        <button className={tab === 'chats' ? 'on' : ''} onClick={() => setTab('chats')}>Chats</button>
+        <button className={tab === 'skills' ? 'on' : ''} onClick={() => setTab('skills')}>Skills</button>
+      </div>
+      {tab === 'skills' ? <Skills refresh={refresh} /> : <>
       <button className="btn primary wide" onClick={onNew} disabled={busy}><Icon name="plus" size={14} /> New chat</button>
       <label className="ai-search"><Icon name="search" size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chats" /></label>
       <div className="ai-chats">
@@ -468,7 +475,60 @@ function ChatList({ current, refresh, onOpen, onNew, busy }: { current: string; 
           </div>
         ))}
       </div>
+      </>}
     </aside>
+  )
+}
+
+type SkillRow = { name: string; description: string; instructions: string }
+function SkillHint({ q, pick }: { q: string; pick: (name: string) => void }) {
+  const [rows, setRows] = useState<SkillRow[]>([])
+  useEffect(() => { call<SkillRow[]>('skillsList').then(setRows) }, [])
+  const hits = rows.filter((s) => s.name.startsWith(q.slice(1).toLowerCase())).slice(0, 6)
+  if (!hits.length) return null
+  return (
+    <div className="ai-skillhint">
+      {hits.map((s) => <button key={s.name} onClick={() => pick(s.name)}><b>/{s.name}</b><span>{s.description}</span></button>)}
+    </div>
+  )
+}
+// Skills: instructions the AI saved (or you wrote) to reuse; run one by typing /name in the chat.
+function Skills({ refresh }: { refresh: number }) {
+  const [rows, setRows] = useState<SkillRow[]>([])
+  const [open, setOpen] = useState<SkillRow | null>(null)
+  const [n, setN] = useState(0)
+  useEffect(() => { call<SkillRow[]>('skillsList').then(setRows) }, [refresh, n])
+  const save = async () => {
+    if (!open) return
+    await call('skillSave', open.name, open.description, open.instructions)
+    setOpen(null); setN((x) => x + 1)
+  }
+  if (open) return (
+    <div className="ai-skill-edit">
+      <input value={open.name} placeholder="name, e.g. weekly-canvas" onChange={(e) => setOpen({ ...open, name: e.target.value })} />
+      <input value={open.description} placeholder="One line: what it does, when to use it" onChange={(e) => setOpen({ ...open, description: e.target.value })} />
+      <textarea value={open.instructions} placeholder="The steps the AI should follow" onChange={(e) => setOpen({ ...open, instructions: e.target.value })} />
+      <div className="sc-actions">
+        <button className="btn" onClick={() => setOpen(null)}>Cancel</button>
+        <button className="btn primary" disabled={!open.name.trim() || !open.instructions.trim()} onClick={save}>Save</button>
+      </div>
+    </div>
+  )
+  return (
+    <>
+      <button className="btn primary wide" onClick={() => setOpen({ name: '', description: '', instructions: '' })}><Icon name="plus" size={14} /> New skill</button>
+      <p className="muted small">The AI saves skills when you teach it a way of doing something. Run one with <b>/name</b> in the chat.</p>
+      <div className="ai-chats">
+        {!rows.length && <p className="muted small">No skills yet. Try: “remember how to check my Canvas every Monday”.</p>}
+        {rows.map((s) => (
+          <div key={s.name} role="button" tabIndex={0} className="ai-chat" onClick={() => setOpen(s)} onKeyDown={(e) => e.key === 'Enter' && setOpen(s)}>
+            <b>/{s.name}</b>
+            <span>{s.description}</span>
+            <button title="Delete skill" onClick={(e) => { e.stopPropagation(); call('skillDelete', s.name).then(() => setN((x) => x + 1)) }}><Icon name="trash" size={13} /></button>
+          </div>
+        ))}
+      </div>
+    </>
   )
 }
 
