@@ -1,8 +1,12 @@
 // Built-in AI side panel. One chat at a time, one request per question, no tools.
 // Providers: Claude (user's Anthropic API key) or Gemini (free Google AI Studio key).
-// Keys are DPAPI-encrypted on this PC; the chat lives in memory only.
+// Keys are DPAPI-encrypted on this PC. Chats are saved as JSON in userData/ai-chats and can be reopened.
+// quick() answers one-off actions on selected page text, outside the chat.
 import Anthropic from '@anthropic-ai/sdk'
-import { readSecret, writeSecret } from './store'
+import { app } from 'electron'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { readJson, readSecret, writeJson, writeSecret } from './store'
 
 export type Provider = 'claude' | 'gemini'
 interface Keys { provider: Provider; claude?: string; gemini?: string; claudeModel?: string }
@@ -19,8 +23,12 @@ const SECRET = 'ai.key'
 
 const SYSTEM = `You are the assistant built into the Abyss web browser, shown in a narrow side panel next to the page the user is looking at.
 When the user attaches a screenshot, it shows exactly what is on their screen; the page title and address come with it.
+When a document from the page comes with the question, it is the page the user has open.
 Answer what they asked about what is visible, in the language they wrote in. Lead with the direct answer, then add a few short lines or a short list only if they help.
 If part of the screenshot is too small or cut off to read, say which part instead of guessing.`
+
+const QUICK_SYSTEM = `You are the assistant built into the Abyss web browser. The user selected some text on a web page and picked one action for it.
+Do exactly that action. Reply in plain text: no headings, no preamble, no closing remarks.`
 
 // Read lazily: safeStorage can't decrypt before app 'ready', and a failed read at import
 // time used to look like "no keys" — the next save then overwrote the real ones.
@@ -89,7 +97,108 @@ export function reset(): void {
   abort?.()
   claudeHistory = []
   geminiHistory = []
+  chatId = ''
 }
+
+// ---- saved chats: one JSON file per chat (display messages + the provider's own history) and a small index ----
+type ShownMsg = { role: 'user' | 'ai'; text: string; [k: string]: unknown }
+interface ChatMeta { id: string; title: string; updated: number; provider: Provider; text: string }
+interface ChatFile { id: string; title: string; created: number; updated: number; provider: Provider; model: string; msgs: ShownMsg[]; claude: unknown[]; gemini: unknown[] }
+const INDEX = 'ai-chats.json'
+const chatsDir = () => { const d = join(app.getPath('userData'), 'ai-chats'); mkdirSync(d, { recursive: true }); return d }
+const chatPath = (id: string) => join(chatsDir(), id.replace(/[^\w-]/g, '') + '.json')
+let chatId = ''
+
+export function saveChat(msgs: ShownMsg[]): string {
+  if (!Array.isArray(msgs) || !msgs.length) return chatId
+  const now = Date.now()
+  if (!chatId) chatId = now.toString(36) + Math.random().toString(36).slice(2, 6)
+  const p = chatPath(chatId)
+  const prev = existsSync(p) ? (JSON.parse(readFileSync(p, 'utf8')) as ChatFile) : null
+  const first = msgs.find((m) => m.role === 'user')?.text ?? 'Chat'
+  const file: ChatFile = {
+    id: chatId, title: prev?.title ?? first.replace(/\s+/g, ' ').slice(0, 80), created: prev?.created ?? now, updated: now,
+    provider: keys().provider, model: keys().provider === 'claude' ? claudeModel() : geminiModel, msgs, claude: claudeHistory, gemini: geminiHistory
+  }
+  writeFileSync(p, JSON.stringify(file))
+  const index = readJson<ChatMeta[]>(INDEX, []).filter((c) => c.id !== chatId)
+  index.unshift({ id: chatId, title: file.title, updated: now, provider: file.provider, text: msgs.map((m) => m.text).join('\n').slice(0, 30000) })
+  writeJson(INDEX, index)
+  return chatId
+}
+
+export function listChats(q = ''): { current: string; chats: { id: string; title: string; updated: number; provider: Provider; hit?: string }[] } {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
+  const chats = readJson<ChatMeta[]>(INDEX, [])
+    .filter((c) => words.every((w) => (c.title + '\n' + c.text).toLowerCase().includes(w)))
+    .sort((a, b) => b.updated - a.updated)
+    .map((c) => {
+      const i = words.length ? c.text.toLowerCase().indexOf(words[0]) : -1
+      return { id: c.id, title: c.title, updated: c.updated, provider: c.provider, hit: i >= 0 ? c.text.slice(Math.max(0, i - 40), i + 80).replace(/\s+/g, ' ') : undefined }
+    })
+  return { current: chatId, chats }
+}
+
+/** Reopens a saved chat so the next question continues it. */
+export function openChat(id: string): { msgs: ShownMsg[]; state: AiState; current: string } {
+  const f = JSON.parse(readFileSync(chatPath(String(id)), 'utf8')) as ChatFile
+  abort?.()
+  // Continue with the chat's own provider when its key is still here; otherwise rebuild the turns as plain text.
+  if (keys()[f.provider] && keys().provider !== f.provider) saveKeys({ ...keys(), provider: f.provider })
+  claudeHistory = []
+  geminiHistory = []
+  if (keys().provider === f.provider) {
+    if (f.provider === 'claude') {
+      const sameModel = f.model === claudeModel()
+      // thinking blocks are tied to the model that wrote them: drop them when the model has changed since
+      claudeHistory = (f.claude as Anthropic.Beta.BetaMessageParam[]).map((m) => sameModel || !Array.isArray(m.content) ? m
+        : ({ ...m, content: (m.content as { type: string }[]).filter((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking') } as Anthropic.Beta.BetaMessageParam))
+    } else geminiHistory = f.gemini as typeof geminiHistory
+  } else {
+    for (let i = 0; i + 1 < f.msgs.length; i += 2) {
+      const u = f.msgs[i], a = f.msgs[i + 1]
+      if (u.role !== 'user' || a.role !== 'ai' || a.error || !a.text) continue
+      if (keys().provider === 'claude') claudeHistory.push({ role: 'user', content: u.text }, { role: 'assistant', content: a.text })
+      else geminiHistory.push({ role: 'user', parts: [{ text: u.text }] }, { role: 'model', parts: [{ text: a.text }] })
+    }
+  }
+  chatId = f.id
+  return { msgs: f.msgs, state: aiState(), current: chatId }
+}
+
+export function deleteChat(id: string): void {
+  if (id === chatId) chatId = ''
+  rmSync(chatPath(String(id)), { force: true })
+  writeJson(INDEX, readJson<ChatMeta[]>(INDEX, []).filter((c) => c.id !== id))
+}
+
+// ---- quick actions on selected text ----
+const QUICK: Record<string, string> = {
+  explain: 'Explain this in simple words, in the language of the text. Keep it short: a few sentences, and a short list only if it really helps.',
+  translate: 'Translate this into English. If it is already in English, translate it into Russian. Reply with the translation only.',
+  rewrite: 'Rewrite this so it reads clearly and naturally. Keep the meaning, the language and the tone. Reply with the rewritten text only.'
+}
+const quickAborts = new Map<string, () => void>()
+export const hasKey = () => !!keys()[keys().provider]
+
+export async function quick(reqId: string, action: string, text: string, page: { title: string; url: string }, onDelta: (t: string) => void): Promise<void> {
+  const key = keys()[keys().provider]
+  if (!key) throw new Error('Add an API key in the AI panel first.')
+  if (!QUICK[action]) throw new Error('Unknown action.')
+  const prompt = `<page>${page.title} (${page.url})</page>\n<selected_text>\n${String(text).slice(0, 20000)}\n</selected_text>\n\n${QUICK[action]}`
+  const run: Run = { system: QUICK_SYSTEM, oneShot: true, setAbort: (f) => quickAborts.set(reqId, f) }
+  try {
+    if (keys().provider === 'claude') await askClaude(key, prompt, [], onDelta, run)
+    else await askGemini(key, prompt, [], onDelta, undefined, run)
+  } finally {
+    quickAborts.delete(reqId)
+  }
+}
+export const quickStop = (reqId: string) => quickAborts.get(reqId)?.()
+
+/** How a request runs: the chat (history kept, panel's Stop button) or a one-shot quick action. */
+interface Run { system: string; oneShot: boolean; setAbort: (f: () => void) => void }
+const CHAT: Run = { system: SYSTEM, oneShot: false, setAbort: (f) => { abort = f } }
 
 export function stop(): void {
   abort?.()
@@ -127,7 +236,7 @@ export async function ask(q: Ask, onDelta: (t: string) => void): Promise<void> {
   }
 }
 
-async function askClaude(apiKey: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void) {
+async function askClaude(apiKey: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void, run: Run = CHAT) {
   const client = new Anthropic({ apiKey })
   const content: Anthropic.Beta.BetaContentBlockParam[] = []
   for (const a of att) {
@@ -141,11 +250,11 @@ async function askClaude(apiKey: string, prompt: string, att: RegExpExecArray[],
     max_tokens: 16000,
     // Opus: a safety decline is retried on Anthropic's recommended fallback model. Haiku 4.5 has no effort setting.
     ...(claudeModel() === CLAUDE_MODEL ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
-    ...(claudeModel().includes('haiku') ? {} : { output_config: { effort: 'medium' as const } }),
-    system: SYSTEM,
-    messages: [...claudeHistory, user]
+    ...(claudeModel().includes('haiku') ? {} : { output_config: { effort: run.oneShot ? 'low' as const : 'medium' as const } }),
+    system: run.system,
+    messages: run.oneShot ? [user] : [...claudeHistory, user]
   })
-  abort = () => stream.abort()
+  run.setAbort(() => stream.abort())
   stream.on('text', (t) => onDelta(t))
   let final: Anthropic.Beta.BetaMessage
   try {
@@ -163,7 +272,7 @@ async function askClaude(apiKey: string, prompt: string, att: RegExpExecArray[],
     return // keep history unchanged: the refused turn is not part of the chat
   }
   // Append-only history, full content (thinking blocks included) so later turns stay valid.
-  claudeHistory.push(user, { role: 'assistant', content: final.content })
+  if (!run.oneShot) claudeHistory.push(user, { role: 'assistant', content: final.content })
   if (final.stop_reason === 'max_tokens') onDelta('\n\n_(answer cut off — ask "continue")_')
 }
 
@@ -185,7 +294,7 @@ async function pickGeminiModel(key: string): Promise<string> {
   return usable[0]
 }
 
-async function askGemini(key: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void, video?: string) {
+async function askGemini(key: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void, video?: string, run: Run = CHAT) {
   if (!geminiModel) geminiModel = await pickGeminiModel(key)
   const parts: unknown[] = []
   for (const a of att) parts.push({ inline_data: { mime_type: a[1], data: a[2] } })
@@ -193,14 +302,14 @@ async function askGemini(key: string, prompt: string, att: RegExpExecArray[], on
   parts.push({ text: prompt })
   const user = { role: 'user' as const, parts }
   const ctl = new AbortController()
-  abort = () => ctl.abort()
+  run.setAbort(() => ctl.abort())
   let r: Response
   try {
     r = await fetch(`${GEMINI}/${geminiModel}:streamGenerateContent?alt=sse`, {
       method: 'POST',
       signal: ctl.signal,
       headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM }] }, contents: [...geminiHistory, user] })
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: run.system }] }, contents: run.oneShot ? [user] : [...geminiHistory, user] })
     })
   } catch (e: any) {
     if (e?.name === 'AbortError') return
@@ -233,5 +342,5 @@ async function askGemini(key: string, prompt: string, att: RegExpExecArray[], on
     if (e?.name === 'AbortError') return
     throw e
   }
-  if (answer) geminiHistory.push(user, { role: 'model', parts: [{ text: answer }] })
+  if (answer && !run.oneShot) geminiHistory.push(user, { role: 'model', parts: [{ text: answer }] })
 }

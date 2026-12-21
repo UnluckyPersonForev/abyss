@@ -382,6 +382,21 @@ export class Browser {
       store.bumpStat('blocked', 1)
       this.pushTab(t)
     })
+    // AI menu on selected page text: answers stream back to the page that asked.
+    ipcMain.handle('abyss-ai-quick-on', (e) => !!this.tabOf(e.sender) && this.settings.aiSelectMenu !== false && ai.hasKey())
+    ipcMain.handle('abyss-ai-quick', async (e, q: { reqId: string; action: string; text: string }) => {
+      const t = this.tabOf(e.sender)
+      if (!t || typeof q?.text !== 'string') return
+      const wc = e.sender
+      await ai.quick(String(q.reqId), String(q.action), q.text, { title: t.title, url: t.url }, (d) => { if (!wc.isDestroyed()) wc.send('abyss-ai-quick-delta', q.reqId, d) })
+    })
+    ipcMain.on('abyss-ai-quick-stop', (_e, reqId: string) => ai.quickStop(String(reqId)))
+    ipcMain.on('abyss-ai-quick-ask', (e, text: string) => {
+      const t = this.tabOf(e.sender)
+      if (!t || typeof text !== 'string') return
+      this.win.focus()
+      this.send('ai-attach', { text: text.slice(0, 20000) })
+    })
     ipcMain.on('abyss-mini-cmd', (e, cmd: string) => { if (this.mini && e.sender === this.mini.tab.wc) this.miniCmd(cmd) })
     ipcMain.on('abyss-pw-user', (e, username: string) => {
       const origin = frameOrigin(e)
@@ -1349,6 +1364,10 @@ export class Browser {
     aiStop: () => ai.stop(),
     aiCapture: () => this.aiCapture(),
     aiSetModel: (m: string) => ai.setClaudeModel(String(m)),
+    aiSaveChat: (msgs: Parameters<typeof ai.saveChat>[0]) => ai.saveChat(msgs),
+    aiChats: (q?: string) => ai.listChats(String(q ?? '')),
+    aiOpenChat: (id: string) => ai.openChat(String(id)),
+    aiDeleteChat: (id: string) => ai.deleteChat(String(id)),
     openAiPage: () => {
       const open = this.tabs.find((t) => t.spaceId === this.activeSpace && t.url === AI)
       if (open) return this.activate(open.id)

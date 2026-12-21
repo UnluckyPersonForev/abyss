@@ -9,7 +9,7 @@ import { readActiveTab } from '../readAloud'
 type Doc = { title: string; url: string; text: string; kind?: 'page' | 'video transcript' | 'file'; how?: string; hasCaptions?: boolean }
 const errMsg = (e: any) => String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
-export interface AiMsg { role: 'user' | 'ai'; text: string; image?: string; images?: string[]; files?: string[]; error?: boolean }
+export interface AiMsg { role: 'user' | 'ai'; text: string; image?: string; images?: string[]; files?: string[]; page?: string; error?: boolean }
 type AiFile = { name: string; kind: 'image' | 'pdf' | 'text'; url: string; text?: string }
 
 const TEXT_EXT = /\.(txt|md|csv|tsv|json|xml|html?|css|js|jsx|ts|tsx|py|c|cpp|h|cs|java|go|rs|rb|php|sh|ps1|bat|ya?ml|toml|ini|log|sql)$/i
@@ -59,16 +59,33 @@ type GTab = { id: number; title: string; url: string }
 const gKind = (url: string) => /docs\.google\.com\/(document|presentation|spreadsheets)\//.exec(url)?.[1]
 const gLabel = (url: string) => ({ presentation: 'slides', document: 'doc', spreadsheets: 'sheet' } as Record<string, string>)[gKind(url) ?? ''] ?? 'file'
 
-export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpand, gTabs = [] }: {
+const PAGE_KEY = 'abyss.ai.usePage'
+const loadUsePage = () => { try { return localStorage.getItem(PAGE_KEY) !== '0' } catch { return true } }
+
+export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpand, gTabs = [], pageTab }: {
   msgs: AiMsg[]; setMsgs: (f: (m: AiMsg[]) => AiMsg[]) => void
   attach: AiAttach | null; setAttach: (a: AiAttach | null) => void
   full?: boolean // shown as the abyss://ai page instead of the side panel
   onExpand?: () => void
   gTabs?: GTab[] // Google Docs / Slides / Sheets tabs the AI can read whole (side panel: just the active one)
+  pageTab?: GTab // side panel: the web page in the active tab, sent with the question
 }) {
+  // The page goes with the first question asked on it; later questions on the same page use the chat history.
+  const [usePage, setUsePage] = useState(loadUsePage)
+  const sentPage = useRef('')
+  const toggleUsePage = () => { const v = !usePage; setUsePage(v); try { localStorage.setItem(PAGE_KEY, v ? '1' : '0') } catch { /* private window */ } }
+  const [chatsKey, setChatsKey] = useState(0) // bumps the chat list after a save
+  const [current, setCurrent] = useState('')
+  const dirty = useRef(false)
   const [st, setSt] = useState<AiState | null>(null)
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
+  // Save the chat once each answer is complete.
+  useEffect(() => {
+    if (busy || !dirty.current || !msgs.length) return
+    dirty.current = false
+    call<string>('aiSaveChat', msgs).then((id) => { setCurrent(id); setChatsKey((k) => k + 1) }).catch(() => {})
+  }, [busy, msgs])
   const input = useRef<HTMLTextAreaElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -140,15 +157,27 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
     const att = sent.filter((f) => f.kind !== 'text').map((f) => f.url)
     const fileDocs: Doc[] = sent.filter((f) => f.kind === 'text').map((f) => ({ title: f.name, url: 'file:' + f.name, text: f.text ?? '', kind: 'file' }))
     if (!text.trim() && !image && sent.length) text = 'Look at what I attached and tell me what matters in it.'
+    const withPage = !full && !extra && !image && usePage && !!pageTab && pageTab.url !== sentPage.current
     setMsgs((m) => [...m, {
-      role: 'user', text: extra?.label ?? (text.trim() || 'What is on this screen?'), image,
+      role: 'user', text: extra?.label ?? (text.trim() || 'What is on this screen?'), image, page: withPage ? pageTab!.title : undefined,
       images: sent.filter((f) => f.kind === 'image').map((f) => f.url),
       files: sent.filter((f) => f.kind !== 'image').map((f) => f.name)
     }, { role: 'ai', text: '' }])
     setQ('')
     setFiles([])
     setBusy(true)
+    dirty.current = true
     try {
+      if (withPage) {
+        try {
+          if (gKind(pageTab!.url)) { // the whole Google file, not just what is on screen
+            const g = await call<{ title: string; text?: string; pdf?: string }>('aiGoogleFile', pageTab!.id)
+            if (g.pdf) att.push(g.pdf)
+            else fileDocs.push({ title: g.title, url: pageTab!.url, text: g.text ?? '' })
+          } else fileDocs.push(await call<Doc>('pageContent', pageTab!.id))
+          sentPage.current = pageTab!.url
+        } catch { /* answer without the page */ }
+      }
       await call('aiAsk', { text, image, att, page: extra ? undefined : attach?.page, docs: [...(extra?.docs ?? []), ...fileDocs], video: extra?.video })
       if (!extra) setAttach(null)
     } catch (e: any) {
@@ -205,10 +234,17 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
     input.current?.focus()
   })
 
+  const newChat = () => { call('aiReset'); setMsgs(() => []); setAttach(null); setFiles([]); sentPage.current = ''; setCurrent('') }
+  const openChat = async (id: string) => {
+    if (busy) return
+    const r = await call<{ msgs: AiMsg[]; state: AiState; current: string }>('aiOpenChat', id)
+    setMsgs(() => r.msgs); setSt(r.state); setCurrent(r.current); setAttach(null); setFiles([]); sentPage.current = ''
+  }
+
   if (!st) return null
   const hasKey = st.provider === 'claude' ? st.hasClaude : st.hasGemini
 
-  return (
+  const body = (
     <div className={'ai-panel' + (full ? ' full' : '')} onPaste={onPaste} onDrop={onDrop}
       onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false) }}>
@@ -218,7 +254,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
       {dragging && <div className="ai-drop"><Icon name="clip" size={26} /><b>Drop to attach</b><span>Images, PDFs and text files</span></div>}
       <div className="ai-provider">
         {(['claude', 'gemini'] as const).map((p) => (
-          <button key={p} className={st.provider === p ? 'on' : ''} onClick={() => call<AiState>('aiSetProvider', p).then((s) => { setSt(s); setMsgs(() => []) })}>
+          <button key={p} className={st.provider === p ? 'on' : ''} onClick={() => call<AiState>('aiSetProvider', p).then((s) => { setSt(s); setMsgs(() => []); sentPage.current = ''; setCurrent('') })}>
             {p === 'claude' ? 'Claude' : 'Gemini (free)'}
           </button>
         ))}
@@ -250,6 +286,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
               <div key={i} className={'ai-msg ' + m.role + (m.error ? ' error' : '')}>
                 {m.image && <img src={m.image} alt="Screenshot sent to the AI" />}
                 {!!m.images?.length && <div className="ai-imgs">{m.images.map((u, j) => <img key={j} src={u} alt="Image sent to the AI" />)}</div>}
+                {m.page && <div className="ai-chips"><span><Icon name="globe" size={12} />{m.page}</span></div>}
                 {!!m.files?.length && <div className="ai-chips">{m.files.map((n, j) => <span key={j}><Icon name="doc" size={12} />{n}</span>)}</div>}
                 {m.role === 'ai' && !m.text ? <span className="ai-typing"><i /><i /><i /></span> : <Rich text={m.text} />}
               </div>
@@ -305,6 +342,13 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
             <button onClick={startCompare} disabled={busy || !!tool} title="Compare 2–5 open tabs"><Icon name="columns" size={14} />{tool === 'compare' ? 'Loading tabs…' : 'Compare tabs'}</button>
             {!full && <button onClick={readAloud} disabled={!!tool} title="Read this page aloud (Windows voices, free)"><Icon name="sound" size={14} />Read aloud</button>}
           </div>
+          {!full && pageTab && !attach?.image && (
+            <button className={'ai-pagechip' + (usePage ? ' on' : '')} onClick={toggleUsePage}
+              title={usePage ? 'Your question includes this page (click to stop)' : 'Click to include this page with your question'}>
+              <Icon name={usePage ? 'check' : 'globe'} size={12} />
+              <span>{usePage ? 'Reading this page' : 'Page not included'}: <b>{pageTab.title}</b></span>
+            </button>
+          )}
           <div className="ai-input">
             {!full && <button className="icon-btn" title="Screenshot this tab (Ctrl+Shift+A)" onClick={() => call('aiCapture')}><Icon name="camera" /></button>}
             <button className="icon-btn" title="Attach images, PDFs or text files (you can also paste or drop them)" onClick={() => picker.current?.click()}><Icon name="clip" /></button>
@@ -328,12 +372,47 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
                   {MODELS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                 </select>
               : <span className="muted small">{st.model}</span>}
-            <button className="link small" onClick={() => { call('aiReset'); setMsgs(() => []); setAttach(null); setFiles([]) }}>New chat</button>
+            <button className="link small" onClick={newChat}>New chat</button>
+            {onExpand && <button className="link small" title="Your saved chats, on the full AI page" onClick={onExpand}>Chats</button>}
             <button className="link small" onClick={() => call<AiState>('aiRemoveKey', st.provider).then(setSt)}>Remove key</button>
           </div>
         </>
       )}
     </div>
+  )
+  return full ? <div className="ai-full"><ChatList current={current} refresh={chatsKey} onOpen={openChat} onNew={newChat} busy={busy} />{body}</div> : body
+}
+
+type ChatRow = { id: string; title: string; updated: number; provider: string; hit?: string }
+const when = (t: number) => {
+  const d = new Date(t)
+  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+
+// Saved chats on the full AI page: newest first, searchable by any word in them.
+function ChatList({ current, refresh, onOpen, onNew, busy }: { current: string; refresh: number; onOpen: (id: string) => void; onNew: () => void; busy: boolean }) {
+  const [q, setQ] = useState('')
+  const [rows, setRows] = useState<ChatRow[]>([])
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    const t = setTimeout(() => call<{ current: string; chats: ChatRow[] }>('aiChats', q).then((r) => setRows(r.chats)), q ? 150 : 0)
+    return () => clearTimeout(t)
+  }, [q, refresh, n])
+  return (
+    <aside className="ai-history">
+      <button className="btn primary wide" onClick={onNew} disabled={busy}><Icon name="plus" size={14} /> New chat</button>
+      <label className="ai-search"><Icon name="search" size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chats" /></label>
+      <div className="ai-chats">
+        {!rows.length && <p className="muted small">{q ? 'No chat mentions that.' : 'Your chats are saved here.'}</p>}
+        {rows.map((c) => (
+          <div key={c.id} role="button" tabIndex={0} className={'ai-chat' + (c.id === current ? ' on' : '')} onClick={() => onOpen(c.id)} onKeyDown={(e) => e.key === 'Enter' && onOpen(c.id)}>
+            <b>{c.title}</b>
+            <span>{c.hit ? '…' + c.hit + '…' : when(c.updated) + ' · ' + (c.provider === 'claude' ? 'Claude' : 'Gemini')}</span>
+            <button title="Delete chat" onClick={(e) => { e.stopPropagation(); call('aiDeleteChat', c.id).then(() => { if (c.id === current) onNew(); setN((x) => x + 1) }) }}><Icon name="trash" size={13} /></button>
+          </div>
+        ))}
+      </div>
+    </aside>
   )
 }
 

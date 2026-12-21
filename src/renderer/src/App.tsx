@@ -209,7 +209,8 @@ export default function App() {
               {panel === 'passwords' && <PasswordsPanel settings={settings} />}
               {panel === 'archive' && <ArchivePanel settings={settings} />}
               {panel === 'sound' && <SoundPanel tab={active} />}
-              {panel === 'ai' && <AiPanel msgs={aiMsgs} setMsgs={setAiMsgs} attach={aiAttach} setAttach={setAiAttach} onExpand={() => { setPanel(null); call('openAiPage') }} gTabs={gTabs.filter((t) => t.id === active?.id)} />}
+              {panel === 'ai' && <AiPanel msgs={aiMsgs} setMsgs={setAiMsgs} attach={aiAttach} setAttach={setAiAttach} onExpand={() => { setPanel(null); call('openAiPage') }} gTabs={gTabs.filter((t) => t.id === active?.id)}
+                pageTab={active && !isInternal(active.url) && /^https?:/.test(active.url) ? { id: active.id, url: active.url, title: active.title } : undefined} />}
               <button className="panel-close" title="Close panel" onClick={() => setPanel(null)}>✕</button>
             </aside>
           )}

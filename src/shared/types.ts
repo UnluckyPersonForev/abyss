@@ -111,6 +111,7 @@ export interface Settings {
   allowlist: string[]
   limits: Limits
   appRail: boolean // side apps rail (WhatsApp, Discord, Spotify…)
+  aiSelectMenu: boolean // Explain / Translate / Rewrite menu when text is selected on a page
 }
 
 export interface DownloadInfo {

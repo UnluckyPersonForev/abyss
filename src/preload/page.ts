@@ -214,3 +214,142 @@ if (/(^|\.)youtube\.com$/.test(location.hostname) && window === window.top) {
   }
   setInterval(tick, 250)
 }
+
+// ---------- AI on selected text: Explain / Translate / Rewrite / Ask AI ----------
+// A small bar under the selection; the answer streams into a card in place. Only real clicks
+// (isTrusted) reach the AI, so a page can't spend the user's API key by scripting the bar.
+let aiOn: Promise<boolean> | null = null
+let aiHost: HTMLElement | null = null
+let aiReq = ''
+const aiClose = () => {
+  if (aiReq) ipcRenderer.send('abyss-ai-quick-stop', aiReq)
+  aiReq = ''
+  aiHost?.remove()
+  aiHost = null
+}
+const AI_CSS = `<style>
+  .b,.c{position:fixed;z-index:2147483647;font:13px "Segoe UI",system-ui,sans-serif;color:#d6e4ff;background:#0d1530;border:1px solid #2b3d6b;
+        border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+  .b{display:flex;gap:2px;padding:3px}
+  button{all:unset;cursor:pointer;padding:5px 9px;border-radius:7px;white-space:nowrap}
+  button:hover{background:#1a2850}
+  .s{color:#e879f9;padding:5px 4px 5px 7px}
+  .c{width:360px;max-width:calc(100vw - 24px);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+  .h{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#7f93bd;display:flex;justify-content:space-between}
+  .t{white-space:pre-wrap;line-height:1.5;max-height:300px;overflow:auto;user-select:text;cursor:text}
+  .e{color:#f87171}
+  .f{display:flex;gap:6px;justify-content:flex-end}
+  .f button{border:1px solid #2b3d6b}
+  .f .p{border-color:#22d3ee;color:#22d3ee}
+  .x{padding:0 4px}
+</style>`
+
+type AiSel = { text: string; rect: DOMRect; edit: { el: HTMLInputElement | HTMLTextAreaElement; start: number; end: number } | { range: Range } | null }
+
+function readSelection(): AiSel | null {
+  const ae = document.activeElement
+  if ((ae instanceof HTMLTextAreaElement || (ae instanceof HTMLInputElement && /^(text|search|url|email)$/.test(ae.type))) && ae.selectionStart !== null && ae.selectionEnd !== null && ae.selectionEnd > ae.selectionStart) {
+    const r = ae.getBoundingClientRect()
+    return { text: ae.value.slice(ae.selectionStart, ae.selectionEnd), rect: new DOMRect(r.left, r.top, Math.min(r.width, 300), r.height), edit: { el: ae, start: ae.selectionStart, end: ae.selectionEnd } }
+  }
+  const sel = getSelection()
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return null
+  const range = sel.getRangeAt(0)
+  const text = sel.toString()
+  const node = range.commonAncestorContainer
+  const el = (node.nodeType === 1 ? node : node.parentElement) as HTMLElement | null
+  return { text, rect: range.getBoundingClientRect(), edit: el?.isContentEditable ? { range: range.cloneRange() } : null }
+}
+
+function place(box: HTMLElement, rect: DOMRect) {
+  const below = rect.bottom + 8 + 260 < innerHeight
+  box.style.left = Math.max(8, Math.min(rect.left, innerWidth - box.offsetWidth - 8)) + 'px'
+  box.style.top = (below ? rect.bottom + 8 : Math.max(8, rect.top - box.offsetHeight - 8)) + 'px'
+}
+
+async function aiOffer() {
+  if (aiReq) return // an answer is on screen: leave it
+  const s = readSelection()
+  const text = s?.text.trim() ?? ''
+  if (!s || text.length < 2 || text.length > 20000) return aiClose()
+  if (!(await (aiOn ??= ipcRenderer.invoke('abyss-ai-quick-on').catch(() => false)))) return
+  aiClose()
+  const host = document.createElement('abyss-ai')
+  const shadow = host.attachShadow({ mode: 'closed' })
+  shadow.innerHTML = AI_CSS + `<div class="b"><span class="s">✦</span><button data-a="explain">Explain</button><button data-a="translate">Translate</button><button data-a="rewrite">Rewrite</button><button data-a="ask">Ask AI</button></div>`
+  document.documentElement.appendChild(host)
+  aiHost = host
+  const bar = shadow.querySelector('.b') as HTMLElement
+  place(bar, s.rect)
+  bar.addEventListener('mousedown', (e) => e.preventDefault()) // keep the selection
+  bar.addEventListener('click', (e) => {
+    const a = (e.target as HTMLElement).closest('button')?.dataset.a
+    if (!a || !e.isTrusted) return
+    if (a === 'ask') { ipcRenderer.send('abyss-ai-quick-ask', text); aiClose(); return }
+    aiAnswer(shadow, bar, s, text, a)
+  })
+}
+
+function aiAnswer(shadow: ShadowRoot, bar: HTMLElement, s: AiSel, text: string, action: string) {
+  const title = { explain: 'Explain', translate: 'Translate', rewrite: 'Rewrite' }[action] ?? action
+  const card = document.createElement('div')
+  card.className = 'c'
+  card.innerHTML = `<div class="h"><span>✦ ${title}</span><button class="x" title="Close">✕</button></div><div class="t">…</div><div class="f"></div>`
+  bar.replaceWith(card)
+  place(card, s.rect)
+  const out = card.querySelector('.t') as HTMLElement
+  const foot = card.querySelector('.f') as HTMLElement
+  card.querySelector('.x')!.addEventListener('click', aiClose)
+  const reqId = Math.random().toString(36).slice(2)
+  aiReq = reqId
+  let answer = ''
+  const onDelta = (_e: unknown, id: string, d: string) => {
+    if (id !== reqId) return
+    answer += d
+    out.textContent = answer.replace(/\*\*([^*]+)\*\*/g, '$1')
+  }
+  ipcRenderer.on('abyss-ai-quick-delta', onDelta)
+  ipcRenderer.invoke('abyss-ai-quick', { reqId, action, text })
+    .catch((err) => { out.className = 't e'; out.textContent = String(err?.message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') })
+    .finally(() => {
+      ipcRenderer.removeListener('abyss-ai-quick-delta', onDelta)
+      if (aiReq !== reqId) return
+      aiReq = '' // done: a new selection may replace the card now
+      if (!answer) return
+      const clean = answer.replace(/\*\*([^*]+)\*\*/g, '$1').trim()
+      const btn = (label: string, fn: () => void, primary = false) => {
+        const b = document.createElement('button')
+        b.textContent = label
+        if (primary) b.className = 'p'
+        b.addEventListener('mousedown', (e) => e.preventDefault())
+        b.addEventListener('click', (e) => { if (e.isTrusted) fn() })
+        foot.appendChild(b)
+      }
+      btn('Copy', () => { navigator.clipboard.writeText(clean).catch(() => {}); foot.firstElementChild!.textContent = 'Copied' })
+      if (s.edit && action !== 'explain') btn('Replace', () => { replaceSelection(s, clean); aiClose() }, true)
+    })
+}
+
+function replaceSelection(s: AiSel, text: string) {
+  if (!s.edit) return
+  if ('el' in s.edit) {
+    const { el, start, end } = s.edit
+    el.focus()
+    el.setRangeText(text, start, end, 'select')
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    return
+  }
+  const sel = getSelection()
+  sel?.removeAllRanges()
+  sel?.addRange(s.edit.range)
+  document.execCommand('insertText', false, text) // keeps the editor's undo history
+}
+
+addEventListener('mouseup', (e) => {
+  if (e.button !== 0 || (e.target as Element)?.closest?.('abyss-ai')) return
+  setTimeout(aiOffer, 10)
+}, true)
+addEventListener('keyup', (e) => { if (e.shiftKey && /^(Arrow|Home|End)/.test(e.key)) setTimeout(aiOffer, 10) }, true)
+addEventListener('mousedown', (e) => { if (aiHost && !(e.target as Element)?.closest?.('abyss-ai')) aiClose() }, true)
+addEventListener('keydown', (e) => { if (e.key === 'Escape') aiClose() }, true)
+addEventListener('scroll', () => { if (aiHost && !aiReq) aiClose() }, true)

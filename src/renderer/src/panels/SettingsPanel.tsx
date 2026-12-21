@@ -226,6 +226,12 @@ export default function SettingsPanel({ settings, update, state }: { settings: S
         <Toggle on={settings.appRail} onChange={(v) => call('setSettings', { appRail: v })} />
       </div>
 
+      <h3>AI</h3>
+      <div className="ctl-row">
+        <div><b>AI menu when you select text</b><p className="muted">Select text on any page to get Explain, Translate, Rewrite and Ask AI. Reload open pages after changing this.</p></div>
+        <Toggle on={settings.aiSelectMenu !== false} onChange={(v) => call('setSettings', { aiSelectMenu: v })} />
+      </div>
+
       <h3>Extensions <span className="beta">beta</span></h3>
       <Extensions />
 

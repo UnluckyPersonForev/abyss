@@ -205,6 +205,7 @@ export const defaultSettings: Settings = {
   searchEngine: 'duckduckgo',
   adblock: true,
   appRail: true,
+  aiSelectMenu: true,
   allowlist: [],
   limits: {
     ramOn: false, ramMB: 4096,

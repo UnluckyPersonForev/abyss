@@ -923,3 +923,26 @@ browser-action-list.ext-actions::part(badge) { font: 600 9px var(--mono); }
 .ai-google button:hover:not(:disabled) { border-color: var(--accent-2); }
 .ai-google button:disabled { opacity: .5; }
 .ai-panel.full .ai-google { flex-direction: row; flex-wrap: wrap; }
+
+.ai-pagechip { display: flex; align-items: center; gap: 6px; max-width: 100%; margin-bottom: 6px; padding: 4px 9px; border-radius: 12px; border: 1px dashed var(--line); background: none; color: var(--muted); font-size: 11.5px; text-align: left; }
+.ai-pagechip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-pagechip b { font-weight: 500; color: inherit; }
+.ai-pagechip.on { border-style: solid; border-color: color-mix(in srgb, var(--accent-2) 55%, var(--line)); color: var(--text); }
+.ai-pagechip.on .ico { color: var(--accent-2); }
+.ai-full { display: flex; gap: 20px; width: 100%; max-width: 1180px; height: 100%; min-height: 0; }
+.ai-full .ai-panel.full { flex: 1; min-width: 0; }
+.ai-history { width: 240px; flex: none; display: flex; flex-direction: column; gap: 8px; min-height: 0; padding-right: 16px; border-right: 1px solid var(--line); }
+.ai-history .btn { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.ai-search { display: flex; align-items: center; gap: 6px; padding: 0 9px; height: 30px; border-radius: 9px; background: var(--bg-2); border: 1px solid var(--line); color: var(--muted); }
+.ai-search:focus-within { border-color: var(--accent); }
+.ai-search input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--text); font: inherit; font-size: 12.5px; }
+.ai-chats { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; }
+.ai-chat { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 7px 28px 7px 9px; border-radius: 8px; cursor: pointer; }
+.ai-chat:hover { background: var(--bg-2); }
+.ai-chat.on { background: color-mix(in srgb, var(--accent) 14%, var(--bg-2)); }
+.ai-chat b { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-chat span { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-chat button { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; border-radius: 6px; display: none; place-items: center; color: var(--muted); }
+.ai-chat:hover button { display: grid; }
+.ai-chat button:hover { color: var(--bad); background: var(--panel-2); }
+@media (max-width: 760px) { .ai-history { display: none; } }
