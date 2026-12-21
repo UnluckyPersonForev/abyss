@@ -6,7 +6,7 @@ import { sfx } from '../sounds'
 import { Icon } from '../components/Icon'
 import { Toggle } from './ControlPanel'
 
-export interface UpdateState { state: 'dev' | 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'error'; current: string; version?: string; notes?: string; percent?: number; error?: string }
+export interface UpdateState { state: 'dev' | 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'installing' | 'error'; current: string; version?: string; notes?: string; percent?: number; error?: string }
 
 function Updates({ u }: { u: UpdateState | null }) {
   if (!u) return null
@@ -18,6 +18,7 @@ function Updates({ u }: { u: UpdateState | null }) {
     available: `Version ${u.version} is available (you have ${u.current}).`,
     downloading: `Downloading ${u.version}… ${u.percent ?? 0}%`,
     ready: `Version ${u.version} is downloaded. Restart Abyss to finish.`,
+    installing: `Installing ${u.version}… Abyss will reopen by itself.`,
     error: u.error ?? 'Update failed.'
   }[u.state]
   return (

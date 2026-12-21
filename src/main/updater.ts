@@ -4,7 +4,7 @@ import { app } from 'electron'
 import { autoUpdater } from 'electron-updater'
 
 export interface UpdateState {
-  state: 'dev' | 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'error'
+  state: 'dev' | 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'installing' | 'error'
   current: string
   version?: string
   notes?: string
@@ -54,6 +54,9 @@ export function download(): UpdateState {
   return st
 }
 
+/** Shows the "Updating…" screen first, then quits; the installer shows its own progress and reopens Abyss. */
 export function install(): void {
-  if (st.state === 'ready') setImmediate(() => autoUpdater.quitAndInstall(false, true))
+  if (st.state !== 'ready') return
+  set({ state: 'installing' })
+  setTimeout(() => autoUpdater.quitAndInstall(false, true), 900) // time for the screen to paint before the window goes
 }

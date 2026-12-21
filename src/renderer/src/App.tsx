@@ -171,6 +171,16 @@ export default function App() {
           state={state}
           update={update}
         />
+        {update?.state === 'installing' && (
+          <div className="update-screen" role="alertdialog" aria-live="assertive">
+            <div className="update-card">
+              <div className="update-spin" />
+              <h2>Updating Abyss{update.version ? ' to ' + update.version : ''}</h2>
+              <p>Abyss will close for a moment and reopen by itself.</p>
+              <p className="muted">Your tabs will be right where you left them.</p>
+            </div>
+          </div>
+        )}
         {find && <FindBar onClose={() => { setFind(false); call('stopFind') }} />}
         <ReadAloudBar />
         {pwOffer && <PasswordBar offer={pwOffer} onDone={() => setPwOffer(null)} />}

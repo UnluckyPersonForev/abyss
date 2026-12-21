@@ -958,3 +958,9 @@ browser-action-list.ext-actions::part(badge) { font: 600 9px var(--mono); }
 .ai-canvas button { padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); font-size: 12px; color: var(--text); }
 .ai-canvas button:hover:not(:disabled) { border-color: #e13f2b; }
 .ai-canvas button:disabled { opacity: .5; }
+
+.update-screen { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter: blur(10px); animation: fade .2s; -webkit-app-region: no-drag; }
+.update-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 40px; border-radius: 18px; text-align: center; background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: var(--glow); animation: pop .3s var(--ease); }
+.update-card h2 { margin: 12px 0 2px; font-size: 18px; }
+.update-card p { margin: 0; }
+.update-spin { width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); border-right-color: var(--accent-2); animation: spin .9s linear infinite; }

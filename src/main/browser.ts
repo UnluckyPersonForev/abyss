@@ -1380,7 +1380,11 @@ export class Browser {
     updState: () => updater.updateState(),
     updCheck: () => updater.check(),
     updDownload: () => updater.download(),
-    updInstall: () => { this.saveNow(); updater.install() },
+    updInstall: async () => {
+      this.saveNow()
+      await this.setOverlay(true) // hide the pages so the "Updating…" screen covers the whole window
+      updater.install()
+    },
     // content for AI / read aloud
     pageContent: async (tabId?: number) => {
       const t = tabId ? this.tabs.find((x) => x.id === tabId) : this.active
