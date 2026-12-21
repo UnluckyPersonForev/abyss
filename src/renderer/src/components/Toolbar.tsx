@@ -183,7 +183,6 @@ export default function Toolbar({ tab, addressRef, settings, vpn, stats, panel, 
         )}
         <button className={'pill ai' + (panel === 'ai' ? ' open' : '')} title="AI — press Ctrl+Shift+A to ask about what's on this tab" onClick={() => togglePanel('ai')}>
           <Icon name="spark" size={15} />
-          <span className="ai-label">AI</span>
         </button>
         <button className={'pill vpn ' + vpn.status + (panel === 'vpn' ? ' open' : '')} title="VPN — hide your IP address in this browser" onClick={() => togglePanel('vpn')}>
           <Icon name="vpn" size={15} />

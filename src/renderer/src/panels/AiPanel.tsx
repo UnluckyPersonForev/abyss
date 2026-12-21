@@ -1,28 +1,115 @@
 // AI side panel: screenshot of the tab (Ctrl+Shift+A) + a question → streamed answer, page stays open.
+// The same chat also opens as a full page (abyss://ai). Images, PDFs and text files can be pasted, dropped or picked.
 import { ReactNode, useEffect, useRef, useState } from 'react'
 import { call, on } from '../api'
 import { sfx } from '../sounds'
 import { Icon } from '../components/Icon'
 import { readActiveTab } from '../readAloud'
 
-type Doc = { title: string; url: string; text: string; kind?: 'page' | 'video transcript'; how?: string; hasCaptions?: boolean }
+type Doc = { title: string; url: string; text: string; kind?: 'page' | 'video transcript' | 'file'; how?: string; hasCaptions?: boolean }
 const errMsg = (e: any) => String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
-export interface AiMsg { role: 'user' | 'ai'; text: string; image?: string; error?: boolean }
+export interface AiMsg { role: 'user' | 'ai'; text: string; image?: string; images?: string[]; files?: string[]; error?: boolean }
+type AiFile = { name: string; kind: 'image' | 'pdf' | 'text'; url: string; text?: string }
+
+const TEXT_EXT = /\.(txt|md|csv|tsv|json|xml|html?|css|js|jsx|ts|tsx|py|c|cpp|h|cs|java|go|rs|rb|php|sh|ps1|bat|ya?ml|toml|ini|log|sql)$/i
+const readAs = (f: Blob, how: 'url' | 'text') => new Promise<string>((ok, bad) => {
+  const r = new FileReader()
+  r.onload = () => ok(String(r.result))
+  r.onerror = () => bad(r.error)
+  if (how === 'url') r.readAsDataURL(f)
+  else r.readAsText(f)
+})
+// Big photos are shrunk to 2000 px on the long side so they stay under the API's image size limit;
+// formats the APIs don't take (bmp, avif, …) are redrawn as JPEG.
+async function toJpegIfNeeded(url: string, force: boolean): Promise<string> {
+  const img = new Image()
+  img.src = url
+  await img.decode()
+  const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight))
+  if (!force && k === 1 && url.length < 3.5e6) return url
+  const c = document.createElement('canvas')
+  c.width = Math.round(img.naturalWidth * k)
+  c.height = Math.round(img.naturalHeight * k)
+  c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+  return c.toDataURL('image/jpeg', 0.88)
+}
+async function toAiFile(f: File): Promise<AiFile> {
+  if (f.type.startsWith('image/')) {
+    const ok = /^image\/(png|jpeg|gif|webp)$/.test(f.type)
+    return { name: f.name || 'Pasted image', kind: 'image', url: await toJpegIfNeeded(await readAs(f, 'url'), !ok) }
+  }
+  if (f.type === 'application/pdf') {
+    if (f.size > 30e6) throw new Error(f.name + ' is over 30 MB.')
+    return { name: f.name, kind: 'pdf', url: await readAs(f, 'url') }
+  }
+  if (f.type.startsWith('text/') || f.type === 'application/json' || TEXT_EXT.test(f.name)) {
+    if (f.size > 2e6) throw new Error(f.name + ' is over 2 MB of text.')
+    return { name: f.name, kind: 'text', url: '', text: await readAs(f, 'text') }
+  }
+  throw new Error(`${f.name}: the AI reads images, PDFs and text files.`)
+}
 export interface AiAttach { image?: string; text?: string; page?: { title: string; url: string }; error?: string }
-interface AiState { provider: 'claude' | 'gemini'; hasClaude: boolean; hasGemini: boolean; model: string; busy: boolean }
+interface AiState { provider: 'claude' | 'gemini'; hasClaude: boolean; hasGemini: boolean; model: string; claudeModel: string; busy: boolean }
+const MODELS = [['claude-opus-5-5', 'Opus 5.5 · smartest'], ['claude-sonnet-5-5', 'Sonnet 5.5 · fast and smart'], ['claude-haiku-4-5-20251001', 'Haiku 4.5 · fastest, cheapest']]
 
 const QUICK = ['Explain this', 'Summarize this page', 'Translate to English', 'Solve / answer this', 'What should I click?']
 
-export default function AiPanel({ msgs, setMsgs, attach, setAttach }: {
+export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpand }: {
   msgs: AiMsg[]; setMsgs: (f: (m: AiMsg[]) => AiMsg[]) => void
   attach: AiAttach | null; setAttach: (a: AiAttach | null) => void
+  full?: boolean // shown as the abyss://ai page instead of the side panel
+  onExpand?: () => void
 }) {
   const [st, setSt] = useState<AiState | null>(null)
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const [files, setFiles] = useState<AiFile[]>([])
+  const [fileErr, setFileErr] = useState('')
+  const [dragging, setDragging] = useState(false)
+
+  const addFiles = async (fl: File[]) => {
+    setFileErr('')
+    for (const f of fl) {
+      try {
+        const a = await toAiFile(f)
+        setFiles((l) => [...l, a])
+      } catch (e) { setFileErr(errMsg(e)) }
+    }
+    input.current?.focus()
+  }
+  const onPaste = (e: React.ClipboardEvent) => {
+    const fl = Array.from(e.clipboardData.files)
+    if (!fl.length) return
+    e.preventDefault()
+    addFiles(fl)
+  }
+  const onDrop = async (e: React.DragEvent) => {
+    e.preventDefault()
+    setDragging(false)
+    const fl = Array.from(e.dataTransfer.files)
+    if (fl.length) return addFiles(fl)
+    // An image dragged out of a web page arrives as its address: fetch it in the main process.
+    const html = e.dataTransfer.getData('text/html')
+    const src = /<img[^>]+src="([^"]+)"/i.exec(html)?.[1]?.replace(/&amp;/g, '&') || e.dataTransfer.getData('text/uri-list').split('\n')[0].trim()
+    if (!src) return
+    setFileErr('')
+    try {
+      const url = src.startsWith('data:image/') ? src : await call<string>('aiFetchImage', src)
+      const name = src.startsWith('data:') ? 'Dropped image' : decodeURIComponent(src.split('?')[0].split('/').pop() || 'Image')
+      setFiles((l) => [...l, { name, kind: 'image', url }])
+    } catch (err) { setFileErr(errMsg(err)) }
+  }
+  // A file dropped anywhere else must not navigate the browser window to it.
+  useEffect(() => {
+    const stop = (e: DragEvent) => e.preventDefault()
+    window.addEventListener('dragover', stop)
+    window.addEventListener('drop', stop)
+    return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop) }
+  }, [])
 
   useEffect(() => { call<AiState>('aiState').then(setSt) }, [])
   useEffect(() => {
@@ -41,14 +128,23 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach }: {
   const [tool, setTool] = useState('')
 
   const send = async (text = q, extra?: { docs: Doc[]; label: string; video?: string }) => {
-    if (busy || (!text.trim() && !attach?.image && !extra)) return
+    if (busy || (!text.trim() && !attach?.image && !files.length && !extra)) return
     sfx.click()
     const image = extra ? undefined : attach?.image
-    setMsgs((m) => [...m, { role: 'user', text: extra?.label ?? (text.trim() || 'What is on this screen?'), image }, { role: 'ai', text: '' }])
+    const sent = extra ? [] : files
+    const att = sent.filter((f) => f.kind !== 'text').map((f) => f.url)
+    const fileDocs: Doc[] = sent.filter((f) => f.kind === 'text').map((f) => ({ title: f.name, url: 'file:' + f.name, text: f.text ?? '', kind: 'file' }))
+    if (!text.trim() && !image && sent.length) text = 'Look at what I attached and tell me what matters in it.'
+    setMsgs((m) => [...m, {
+      role: 'user', text: extra?.label ?? (text.trim() || 'What is on this screen?'), image,
+      images: sent.filter((f) => f.kind === 'image').map((f) => f.url),
+      files: sent.filter((f) => f.kind !== 'image').map((f) => f.name)
+    }, { role: 'ai', text: '' }])
     setQ('')
+    setFiles([])
     setBusy(true)
     try {
-      await call('aiAsk', { text, image, page: extra ? undefined : attach?.page, docs: extra?.docs, video: extra?.video })
+      await call('aiAsk', { text, image, att, page: extra ? undefined : attach?.page, docs: [...(extra?.docs ?? []), ...fileDocs], video: extra?.video })
       if (!extra) setAttach(null)
     } catch (e: any) {
       const msg = String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
@@ -100,8 +196,13 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach }: {
   const hasKey = st.provider === 'claude' ? st.hasClaude : st.hasGemini
 
   return (
-    <div className="ai-panel">
-      <h2><Icon name="spark" /> AI</h2>
+    <div className={'ai-panel' + (full ? ' full' : '')} onPaste={onPaste} onDrop={onDrop}
+      onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false) }}>
+      <h2><Icon name="spark" /> AI
+        {onExpand && <button className="icon-btn ai-expand" title="Open AI as a full page" onClick={onExpand}><Icon name="popout" size={15} /></button>}
+      </h2>
+      {dragging && <div className="ai-drop"><Icon name="clip" size={26} /><b>Drop to attach</b><span>Images, PDFs and text files</span></div>}
       <div className="ai-provider">
         {(['claude', 'gemini'] as const).map((p) => (
           <button key={p} className={st.provider === p ? 'on' : ''} onClick={() => call<AiState>('aiSetProvider', p).then((s) => { setSt(s); setMsgs(() => []) })}>
@@ -117,14 +218,26 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach }: {
           <div className="ai-list" ref={list}>
             {!msgs.length && (
               <div className="ai-empty">
-                <p>Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd> on any page to send a screenshot of it here, then ask about it.</p>
-                <p className="muted">Or right-click an image or selected text → <b>Ask AI</b>. You can also just type.</p>
-                <button className="btn" onClick={() => call('aiCapture')}><Icon name="camera" /> Screenshot this tab</button>
+                {full ? (
+                  <>
+                    <p>Ask anything. Paste (<kbd>Ctrl</kbd> + <kbd>V</kbd>) or drop images, PDFs and text files here.</p>
+                    <p className="muted">Drag an image straight out of another tab, or attach several files at once.</p>
+                    <button className="btn" onClick={() => picker.current?.click()}><Icon name="clip" /> Attach files</button>
+                  </>
+                ) : (
+                  <>
+                    <p>Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd> on any page to send a screenshot of it here, then ask about it.</p>
+                    <p className="muted">Paste or drop an image here, or right-click an image or selected text → <b>Ask AI</b>.</p>
+                    <button className="btn" onClick={() => call('aiCapture')}><Icon name="camera" /> Screenshot this tab</button>
+                  </>
+                )}
               </div>
             )}
             {msgs.map((m, i) => (
               <div key={i} className={'ai-msg ' + m.role + (m.error ? ' error' : '')}>
                 {m.image && <img src={m.image} alt="Screenshot sent to the AI" />}
+                {!!m.images?.length && <div className="ai-imgs">{m.images.map((u, j) => <img key={j} src={u} alt="Image sent to the AI" />)}</div>}
+                {!!m.files?.length && <div className="ai-chips">{m.files.map((n, j) => <span key={j}><Icon name="doc" size={12} />{n}</span>)}</div>}
                 {m.role === 'ai' && !m.text ? <span className="ai-typing"><i /><i /><i /></span> : <Rich text={m.text} />}
               </div>
             ))}
@@ -136,6 +249,17 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach }: {
               <img src={attach.image} alt="" />
               <span>{attach.page?.title ?? 'Image'}</span>
               <button className="icon-btn" title="Remove screenshot" onClick={() => setAttach(null)}><Icon name="x" size={14} /></button>
+            </div>
+          )}
+          {fileErr && <p className="error">{fileErr}</p>}
+          {files.length > 0 && (
+            <div className="ai-files">
+              {files.map((f, i) => (
+                <div key={i} className="ai-file" title={f.name}>
+                  {f.kind === 'image' ? <img src={f.url} alt="" /> : <span className="ai-file-ico"><Icon name="doc" size={18} /><small>{f.kind === 'pdf' ? 'PDF' : 'TXT'}</small></span>}
+                  <button title="Remove" onClick={() => setFiles((l) => l.filter((_, j) => j !== i))}><Icon name="x" size={11} /></button>
+                </div>
+              ))}
             </div>
           )}
           {attach?.image && (
@@ -152,19 +276,22 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach }: {
               <div className="sc-actions"><button className="btn" onClick={() => setPicking(null)}>Cancel</button><button className="btn primary" onClick={runCompare}>Compare</button></div>
             </div>
           )}
-          <div className="ai-tools">
-            <button onClick={summarizePage} disabled={busy || !!tool} title="Summarize the page in this tab"><Icon name="doc" size={14} />{tool === 'page' ? 'Reading…' : 'Summarize page'}</button>
-            <button onClick={summarizeVideo} disabled={busy || !!tool} title="Summarize the YouTube video in this tab from its transcript"><Icon name="play" size={14} />{tool === 'video' ? 'Getting transcript…' : 'Summarize video'}</button>
+          <div className={'ai-tools' + (full ? ' full' : '')}>
+            {!full && <button onClick={summarizePage} disabled={busy || !!tool} title="Summarize the page in this tab"><Icon name="doc" size={14} />{tool === 'page' ? 'Reading…' : 'Summarize page'}</button>}
+            {!full && <button onClick={summarizeVideo} disabled={busy || !!tool} title="Summarize the YouTube video in this tab from its transcript"><Icon name="play" size={14} />{tool === 'video' ? 'Getting transcript…' : 'Summarize video'}</button>}
             <button onClick={startCompare} disabled={busy || !!tool} title="Compare 2–5 open tabs"><Icon name="columns" size={14} />{tool === 'compare' ? 'Loading tabs…' : 'Compare tabs'}</button>
-            <button onClick={readAloud} disabled={!!tool} title="Read this page aloud (Windows voices, free)"><Icon name="sound" size={14} />Read aloud</button>
+            {!full && <button onClick={readAloud} disabled={!!tool} title="Read this page aloud (Windows voices, free)"><Icon name="sound" size={14} />Read aloud</button>}
           </div>
           <div className="ai-input">
-            <button className="icon-btn" title="Screenshot this tab (Ctrl+Shift+A)" onClick={() => call('aiCapture')}><Icon name="camera" /></button>
+            {!full && <button className="icon-btn" title="Screenshot this tab (Ctrl+Shift+A)" onClick={() => call('aiCapture')}><Icon name="camera" /></button>}
+            <button className="icon-btn" title="Attach images, PDFs or text files (you can also paste or drop them)" onClick={() => picker.current?.click()}><Icon name="clip" /></button>
+            <input ref={picker} type="file" multiple hidden accept="image/*,application/pdf,text/*,.md,.csv,.json,.log,.py,.js,.ts,.yaml,.yml,.xml"
+              onChange={(e) => { addFiles(Array.from(e.target.files ?? [])); e.target.value = '' }} />
             <textarea
               ref={input}
               rows={1}
               value={q}
-              placeholder={attach?.image ? 'Ask about the screenshot…' : 'Ask anything…'}
+              placeholder={attach?.image ? 'Ask about the screenshot…' : files.length ? 'Ask about the attached files…' : 'Ask anything…'}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
             />
@@ -173,8 +300,12 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach }: {
               : <button className="icon-btn send" title="Send (Enter)" onClick={() => send()}><Icon name="send" /></button>}
           </div>
           <div className="ai-foot">
-            <span className="muted small">{st.model}</span>
-            <button className="link small" onClick={() => { call('aiReset'); setMsgs(() => []); setAttach(null) }}>New chat</button>
+            {st.provider === 'claude' && full
+              ? <select className="ai-model" value={st.claudeModel} title="Claude model" onChange={(e) => call<AiState>('aiSetModel', e.target.value).then((s) => { setSt(s); setMsgs(() => []) })}>
+                  {MODELS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              : <span className="muted small">{st.model}</span>}
+            <button className="link small" onClick={() => { call('aiReset'); setMsgs(() => []); setAttach(null); setFiles([]) }}>New chat</button>
             <button className="link small" onClick={() => call<AiState>('aiRemoveKey', st.provider).then(setSt)}>Remove key</button>
           </div>
         </>

@@ -5,7 +5,7 @@ import {
 } from 'electron'
 import { join, parse } from 'path'
 import { existsSync, writeFileSync } from 'fs'
-import { Tab, NEWTAB, GAMES, isInternal } from './tabs'
+import { Tab, NEWTAB, GAMES, AI, isInternal } from './tabs'
 import * as games from './games'
 import * as store from './store'
 import * as adblock from './adblock'
@@ -1333,6 +1333,21 @@ export class Browser {
     aiReset: () => ai.reset(),
     aiStop: () => ai.stop(),
     aiCapture: () => this.aiCapture(),
+    aiSetModel: (m: string) => ai.setClaudeModel(String(m)),
+    openAiPage: () => {
+      const open = this.tabs.find((t) => t.spaceId === this.activeSpace && t.url === AI)
+      if (open) return this.activate(open.id)
+      const a = this.active
+      if (a && a.url === NEWTAB) { a.navigate(AI); this.showActive(); this.pushState() } else this.newTab(AI)
+    },
+    // An image dragged in from a web page arrives as its address: fetch it with that Space's cookies.
+    aiFetchImage: async (src: string) => {
+      const t = this.active
+      const r = await this.sessionFor(t && !isInternal(t.url) ? t.identity : this.dockIdentity()).fetch(String(src))
+      const type = (r.headers.get('content-type') || '').split(';')[0]
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(type)) throw new Error('That is not an image the AI can read.')
+      return `data:${type};base64,` + Buffer.from(await r.arrayBuffer()).toString('base64')
+    },
     aiAsk: (q: ai.Ask) => ai.ask(q, (t) => this.send('ai-delta', t)),
     spacesMenu: () => {
       Menu.buildFromTemplate([

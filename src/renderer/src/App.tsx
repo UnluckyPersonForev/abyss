@@ -169,7 +169,9 @@ export default function App() {
         )}
         <div className="workspace">
           <div className="content" ref={contentRef}>
-            {active && isInternal(active.url) && (active.url.startsWith('abyss://games') ? <GameHub /> : <NewTab settings={settings} stats={stats} />)}
+            {active && isInternal(active.url) && (active.url.startsWith('abyss://games') ? <GameHub />
+              : active.url.startsWith('abyss://ai') ? <div className="ai-page"><AiPanel full msgs={aiMsgs} setMsgs={setAiMsgs} attach={aiAttach} setAttach={setAiAttach} /></div>
+              : <NewTab settings={settings} stats={stats} />)}
             {active?.sleeping && (
               <div className="sleeping">
                 <div className="zz">z<span>z</span><span>z</span></div>
@@ -205,7 +207,7 @@ export default function App() {
               {panel === 'passwords' && <PasswordsPanel settings={settings} />}
               {panel === 'archive' && <ArchivePanel settings={settings} />}
               {panel === 'sound' && <SoundPanel tab={active} />}
-              {panel === 'ai' && <AiPanel msgs={aiMsgs} setMsgs={setAiMsgs} attach={aiAttach} setAttach={setAiAttach} />}
+              {panel === 'ai' && <AiPanel msgs={aiMsgs} setMsgs={setAiMsgs} attach={aiAttach} setAttach={setAiAttach} onExpand={() => { setPanel(null); call('openAiPage') }} />}
               <button className="panel-close" title="Close panel" onClick={() => setPanel(null)}>✕</button>
             </aside>
           )}

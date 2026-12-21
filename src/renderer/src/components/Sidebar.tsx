@@ -190,6 +190,7 @@ export function Favicon({ tab }: { tab: TabInfo }) {
   useEffect(() => setErr(false), [tab.favicon])
   if (tab.loading) return <span className="fav spin" />
   if (tab.url.startsWith('abyss://games')) return <span className="fav home"><Icon name="game" /></span>
+  if (tab.url.startsWith('abyss://ai')) return <span className="fav home"><Icon name="spark" /></span>
   if (isInternal(tab.url)) return <span className="fav home"><Icon name="home" /></span>
   if (tab.favicon && !err) return <img className="fav" src={tab.favicon} onError={() => setErr(true)} alt="" />
   return <span className="fav letter">{(hostOf(tab.url)[0] || '•').toUpperCase()}</span>

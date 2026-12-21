@@ -5,10 +5,16 @@ import Anthropic from '@anthropic-ai/sdk'
 import { readSecret, writeSecret } from './store'
 
 export type Provider = 'claude' | 'gemini'
-interface Keys { provider: Provider; claude?: string; gemini?: string }
-export interface AiState { provider: Provider; hasClaude: boolean; hasGemini: boolean; model: string; busy: boolean }
+interface Keys { provider: Provider; claude?: string; gemini?: string; claudeModel?: string }
+export interface AiState { provider: Provider; hasClaude: boolean; hasGemini: boolean; model: string; claudeModel: string; busy: boolean }
 
 const CLAUDE_MODEL = 'claude-opus-5-5'
+export const CLAUDE_MODELS: Record<string, string> = {
+  'claude-opus-5-5': 'Claude Opus 5.5',
+  'claude-sonnet-5-5': 'Claude Sonnet 5.5',
+  'claude-haiku-4-5-20251001': 'Claude Haiku 4.5'
+}
+const claudeModel = () => (CLAUDE_MODELS[keys().claudeModel ?? ''] ? keys().claudeModel! : CLAUDE_MODEL)
 const SECRET = 'ai.key'
 
 const SYSTEM = `You are the assistant built into the Abyss web browser, shown in a narrow side panel next to the page the user is looking at.
@@ -16,7 +22,11 @@ When the user attaches a screenshot, it shows exactly what is on their screen; t
 Answer what they asked about what is visible, in the language they wrote in. Lead with the direct answer, then add a few short lines or a short list only if they help.
 If part of the screenshot is too small or cut off to read, say which part instead of guessing.`
 
-let keys: Keys = readSecret<Keys>(SECRET) ?? { provider: 'claude' }
+// Read lazily: safeStorage can't decrypt before app 'ready', and a failed read at import
+// time used to look like "no keys" — the next save then overwrote the real ones.
+let loaded: Keys | null = null
+const keys = (): Keys => (loaded ??= readSecret<Keys>(SECRET) ?? { provider: 'claude' })
+const saveKeys = (k: Keys) => { loaded = k; writeSecret(SECRET, k) }
 let claudeHistory: Anthropic.Beta.BetaMessageParam[] = []
 let geminiHistory: { role: 'user' | 'model'; parts: unknown[] }[] = []
 let geminiModel = ''
@@ -24,18 +34,24 @@ let abort: (() => void) | null = null
 let busy = false
 
 export const aiState = (): AiState => ({
-  provider: keys.provider,
-  hasClaude: !!keys.claude,
-  hasGemini: !!keys.gemini,
-  model: keys.provider === 'claude' ? 'Claude Opus 5.5' : geminiModel ? prettyGemini(geminiModel) : 'Gemini (free)',
+  provider: keys().provider,
+  hasClaude: !!keys().claude,
+  hasGemini: !!keys().gemini,
+  claudeModel: claudeModel(),
+  model: keys().provider === 'claude' ? CLAUDE_MODELS[claudeModel()] : geminiModel ? prettyGemini(geminiModel) : 'Gemini (free)',
   busy
 })
 
 const prettyGemini = (m: string) => m.replace(/^models\//, '').replace(/-/g, ' ').replace(/\bgemini\b/i, 'Gemini')
 
+export function setClaudeModel(m: string): AiState {
+  if (CLAUDE_MODELS[m]) saveKeys({ ...keys(), claudeModel: m })
+  reset()
+  return aiState()
+}
+
 export function setProvider(p: Provider): AiState {
-  keys = { ...keys, provider: p }
-  writeSecret(SECRET, keys)
+  saveKeys({ ...keys(), provider: p })
   reset()
   return aiState()
 }
@@ -56,17 +72,15 @@ export async function setKey(p: Provider, key: string): Promise<AiState> {
   } else {
     geminiModel = await pickGeminiModel(key)
   }
-  keys = { ...keys, provider: p, [p]: key }
-  writeSecret(SECRET, keys)
+  saveKeys({ ...keys(), provider: p, [p]: key })
   reset()
   return aiState()
 }
 
 export function removeKey(p: Provider): AiState {
-  const next = { ...keys }
+  const next = { ...keys() }
   delete next[p]
-  keys = next
-  writeSecret(SECRET, keys)
+  saveKeys(next)
   reset()
   return aiState()
 }
@@ -84,44 +98,50 @@ export function stop(): void {
 export interface Ask {
   text: string
   image?: string // data:image/jpeg;base64,...
+  att?: string[] // more images or PDFs as data: URLs (pasted, dropped or picked)
   page?: { title: string; url: string }
-  docs?: { title: string; url: string; text: string; kind?: 'page' | 'video transcript' }[] // pages/transcripts to work from
+  docs?: { title: string; url: string; text: string; kind?: 'page' | 'video transcript' | 'file' }[] // pages/transcripts to work from
   video?: string // YouTube link: Gemini watches the video itself; Claude ignores it and uses docs
 }
 
 /** Streams the answer through onDelta. Resolves when the answer is complete. */
 export async function ask(q: Ask, onDelta: (t: string) => void): Promise<void> {
   if (busy) throw new Error('Still answering the last question.')
-  const key = keys[keys.provider]
+  const key = keys()[keys().provider]
   if (!key) throw new Error('Add an API key first.')
   // Documents go first, the question last (long-context prompts work best that way).
   const docs = (q.docs ?? []).map((d, n) =>
     `<document index="${n + 1}" kind="${d.kind ?? 'page'}">\n<title>${d.title}</title>\n<url>${d.url}</url>\n<text>\n${d.text}\n</text>\n</document>`).join('\n\n')
   const prompt = (docs ? docs + '\n\n' : '') +
     (q.page && q.image ? `Page: ${q.page.title}\nAddress: ${q.page.url}\n\n` : '') + (q.text.trim() || 'What is on this screen? Explain the important part.')
-  const img = q.image ? /^data:(image\/\w+);base64,(.*)$/.exec(q.image) : null
+  const att = [q.image, ...(q.att ?? [])].filter((u): u is string => !!u)
+    .map((u) => /^data:((?:image\/[\w+.-]+)|application\/pdf);base64,(.*)$/.exec(u))
+    .filter((m): m is RegExpExecArray => !!m)
   busy = true
   try {
-    if (keys.provider === 'claude') await askClaude(key, prompt, img, onDelta)
-    else await askGemini(key, prompt, img, onDelta, q.video)
+    if (keys().provider === 'claude') await askClaude(key, prompt, att, onDelta)
+    else await askGemini(key, prompt, att, onDelta, q.video)
   } finally {
     busy = false
     abort = null
   }
 }
 
-async function askClaude(apiKey: string, prompt: string, img: RegExpExecArray | null, onDelta: (t: string) => void) {
+async function askClaude(apiKey: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void) {
   const client = new Anthropic({ apiKey })
   const content: Anthropic.Beta.BetaContentBlockParam[] = []
-  if (img) content.push({ type: 'image', source: { type: 'base64', media_type: img[1] as 'image/jpeg', data: img[2] } })
+  for (const a of att) {
+    if (a[1] === 'application/pdf') content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: a[2] } })
+    else content.push({ type: 'image', source: { type: 'base64', media_type: a[1] as 'image/jpeg', data: a[2] } })
+  }
   content.push({ type: 'text', text: prompt })
   const user: Anthropic.Beta.BetaMessageParam = { role: 'user', content }
   const stream = client.beta.messages.stream({
-    model: CLAUDE_MODEL,
+    model: claudeModel(),
     max_tokens: 16000,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default', // a safety decline is retried on Anthropic's recommended fallback model
-    output_config: { effort: 'medium' },
+    // Opus: a safety decline is retried on Anthropic's recommended fallback model. Haiku 4.5 has no effort setting.
+    ...(claudeModel() === CLAUDE_MODEL ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
+    ...(claudeModel().includes('haiku') ? {} : { output_config: { effort: 'medium' as const } }),
     system: SYSTEM,
     messages: [...claudeHistory, user]
   })
@@ -165,10 +185,10 @@ async function pickGeminiModel(key: string): Promise<string> {
   return usable[0]
 }
 
-async function askGemini(key: string, prompt: string, img: RegExpExecArray | null, onDelta: (t: string) => void, video?: string) {
+async function askGemini(key: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void, video?: string) {
   if (!geminiModel) geminiModel = await pickGeminiModel(key)
   const parts: unknown[] = []
-  if (img) parts.push({ inline_data: { mime_type: img[1], data: img[2] } })
+  for (const a of att) parts.push({ inline_data: { mime_type: a[1], data: a[2] } })
   if (video) parts.push({ file_data: { file_uri: video } }) // public YouTube videos are understood natively
   parts.push({ text: prompt })
   const user = { role: 'user' as const, parts }

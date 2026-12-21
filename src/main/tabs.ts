@@ -7,7 +7,8 @@ import { prepareLoad, releaseIdentity } from './identity'
 export const NEWTAB = 'abyss://newtab'
 export const isInternal = (url: string) => url.startsWith('abyss://')
 export const GAMES = 'abyss://games'
-export const internalTitle = (url: string) => (url.startsWith(GAMES) ? 'Game Hub' : 'New Tab')
+export const AI = 'abyss://ai'
+export const internalTitle = (url: string) => (url.startsWith(GAMES) ? 'Game Hub' : url.startsWith(AI) ? 'AI' : 'New Tab')
 
 let nextId = 1
 
