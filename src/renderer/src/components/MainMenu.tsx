@@ -56,6 +56,10 @@ export default function MainMenu({ tab, settings, onClose, openPanel, openPalett
         <Item icon="star" label="Bookmark this page" hint="Ctrl+D" disabled={!web} onClick={() => call('toggleBookmark')} />
         <div className="mm-sep" />
         <Item icon="spark" label="Ask AI about this tab" hint="Ctrl+Shift+A" onClick={() => call('aiCapture')} />
+        <Item icon="camera" label="Screenshot" hint="Ctrl+Shift+S" disabled={!web} onClick={() => call('screenshot', 'visible')} />
+        <Item icon="camera" label="Screenshot of the whole page" disabled={!web} onClick={() => call('screenshot', 'full')} />
+        <Item icon="globe" label="Translate page" disabled={!web} onClick={() => call('translatePage')} />
+        <Item icon="doc" label="Clipboard history" hint="Ctrl+Shift+V" onClick={() => call('clipboardMenu')} />
         <Item icon="shield" label="Shields (ad blocker)" onClick={() => openPanel('shields')} />
         <Item icon="vpn" label="VPN" onClick={() => openPanel('vpn')} />
         <Item icon="gauge" label="Performance" hint="Ctrl+Shift+G" onClick={() => openPanel('control')} />

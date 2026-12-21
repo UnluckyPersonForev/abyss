@@ -234,6 +234,17 @@ export default function SettingsPanel({ settings, update, state }: { settings: S
         <Toggle on={settings.appRail} onChange={(v) => call('setSettings', { appRail: v })} />
       </div>
 
+      <h3>Browsing</h3>
+      <div className="ctl-row">
+        <div><b>Mouse gestures</b><p className="muted">Hold the right button and draw: ← back, → forward, ↓ new tab, ↑ reopen closed tab, ↓→ close tab, ↑↓ reload. Reload open pages after changing this.</p></div>
+        <Toggle on={settings.mouseGestures !== false} onChange={(v) => call('setSettings', { mouseGestures: v })} />
+      </div>
+      <div className="ctl-row">
+        <div><b>Translate pages to</b><p className="muted">Right-click a page → Translate page. The AI translates in place and keeps the layout.</p></div>
+        <Dropdown className="inline" value={settings.translateTo || 'English'} onChange={(v) => call('setSettings', { translateTo: v })}
+          choices={['English', 'Russian', 'Ukrainian', 'Spanish', 'Portuguese', 'French', 'German', 'Chinese', 'Japanese', 'Arabic'].map((l) => ({ value: l, label: l }))} />
+      </div>
+
       <h3>AI</h3>
       <div className="ctl-row">
         <div><b>AI menu when you select text</b><p className="muted">Select text on any page to get Explain, Translate, Rewrite and Ask AI. Reload open pages after changing this.</p></div>

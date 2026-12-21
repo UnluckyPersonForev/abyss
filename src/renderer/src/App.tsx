@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { call, on, isInternal, type DockState, type PeekInfo, type BrowserState, type DownloadInfo, type PermissionAsk, type Settings, type Stats, type TabInfo, type VpnState } from './api'
 import { applyTheme, fromSpec, setCustomThemes, themeById, type Theme, type ThemeSpec } from './themes'
 import ThemeStudio from './components/ThemeStudio'
+import ScreenshotEditor, { type Shot } from './components/ScreenshotEditor'
 import { setSounds, sfx } from './sounds'
 import Sidebar from './components/Sidebar'
 import Toolbar from './components/Toolbar'
@@ -73,6 +74,7 @@ export default function App() {
       on('permission', (p: PermissionAsk) => setPerms((l) => [...l, p])),
       on('ai-attach', (a: AiAttach) => { sfx.sonar(); setAiAttach(a); setPanel('ai') }),
       on('ai-open-panel', () => setPanel('ai')),
+      on('shot-edit', (s: Shot) => setShotEd(s)),
       on('ai-theme', (spec: ThemeSpec) => call('themeSave', fromSpec(spec), true)), // the AI's create_theme
       on('ai-confirm', (c: { id: number; question: string }) => { setAiConfirm(c); setPanel('ai') }),
       on('ai-busy', (b: boolean) => { if (!b) setAiConfirm(null) }),
@@ -132,6 +134,8 @@ export default function App() {
   }, [needOverlay])
   const holdOverlay = useCallback((on: boolean) => setOverlayReq((n) => Math.max(0, n + (on ? 1 : -1))), [])
   const [studio, setStudio] = useState<{ id?: string; spec?: ThemeSpec } | null>(null)
+  const [shotEd, setShotEd] = useState<Shot | null>(null) // screenshot being marked up
+  useEffect(() => { if (!shotEd) return; holdOverlay(true); return () => holdOverlay(false) }, [!!shotEd])
   useEffect(() => {
     const f = (e: Event) => setStudio((e as CustomEvent).detail ?? {})
     window.addEventListener('abyss-theme-studio', f)
@@ -181,6 +185,7 @@ export default function App() {
           state={state}
           update={update}
         />
+        {shotEd && <ScreenshotEditor shot={shotEd} onClose={() => setShotEd(null)} onAi={(image, page) => { setAiAttach({ image, page }); setPanel('ai') }} />}
         {studio && settings && <ThemeStudio start={studio} current={settings.theme} onClose={() => setStudio(null)} />}
         {update?.state === 'installing' && (
           <div className="update-screen" role="alertdialog" aria-live="assertive">

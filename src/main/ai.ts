@@ -242,6 +242,42 @@ export async function quick(reqId: string, action: string, text: string, page: {
 }
 export const quickStop = (reqId: string) => quickAborts.get(reqId)?.()
 
+// ---- small background jobs on the cheapest model: page watches and translation ----
+const CHEAP_CLAUDE = 'claude-haiku-4-5-20251001'
+async function cheap(system: string, prompt: string): Promise<string> {
+  const key = keys()[keys().provider]
+  if (!key) throw new Error('Add an API key in the AI panel first.')
+  let out = ''
+  const run: Run = { system, oneShot: true, setAbort: () => {}, model: CHEAP_CLAUDE }
+  if (keys().provider === 'claude') await askClaude(key, prompt, [], (t) => { out += t }, run)
+  else await askGemini(key, prompt, [], (t) => { out += t }, undefined, run)
+  return out
+}
+
+/** Is a watched page's condition true now? */
+export async function judgeWatch(condition: string, page: { title: string; url: string; text: string }): Promise<{ met: boolean; detail: string }> {
+  const out = await cheap(
+    'You check a web page for the user and decide whether their condition is true right now. Reply with only JSON: {"met": true|false, "detail": "one short sentence with the relevant fact, e.g. the price you found"}. Judge only from the page text; if the page does not show the needed information, met is false and detail says what is missing.',
+    `<condition>${condition}</condition>\n<page title="${page.title.replace(/"/g, "'")}" url="${page.url}">\n${page.text}\n</page>`
+  )
+  try {
+    const j = JSON.parse(/\{[\s\S]*\}/.exec(out)?.[0] ?? '{}')
+    return { met: j.met === true, detail: String(j.detail ?? '') }
+  } catch {
+    return { met: false, detail: 'Could not read the answer.' }
+  }
+}
+
+/** Translates a list of strings, keeping the count and order. */
+export async function translateTexts(texts: string[], lang: string): Promise<string[]> {
+  const out = await cheap(
+    `You translate web page text into ${lang}. You get a JSON array of strings; reply with only a JSON array of the same length and order, each item translated. Keep numbers, names, brands, URLs, code and emoji as they are, keep each item's leading and trailing punctuation, and return an item unchanged when it is already in ${lang}.`,
+    JSON.stringify(texts)
+  )
+  const arr = JSON.parse(/\[[\s\S]*\]/.exec(out)?.[0] ?? '[]') as unknown[]
+  return texts.map((t, i) => (typeof arr[i] === 'string' ? (arr[i] as string) : t))
+}
+
 /** A new-tab background drawn by the AI as SVG artwork. */
 export async function makeBackground(description: string): Promise<string> {
   const key = keys()[keys().provider]
@@ -274,7 +310,7 @@ export async function makeTheme(description: string): Promise<unknown> {
 }
 
 /** How a request runs: the chat (history kept, panel's Stop button) or a one-shot quick action. */
-interface Run { system: string; oneShot: boolean; setAbort: (f: () => void) => void }
+interface Run { system: string; oneShot: boolean; setAbort: (f: () => void) => void; model?: string /* Claude model for this one request */ }
 const CHAT: Run = { system: SYSTEM, oneShot: false, setAbort: (f) => { abort = f } }
 
 // Messages the user sends while the AI is working reach it at its next step (appended, never inserted).
@@ -350,12 +386,13 @@ async function askClaude(apiKey: string, prompt: string, att: RegExpExecArray[],
   }
   content.push({ type: 'text', text: prompt })
   const user: Anthropic.Beta.BetaMessageParam = { role: 'user', content }
+  const model = run.model ?? claudeModel()
   const stream = client.beta.messages.stream({
-    model: claudeModel(),
+    model,
     max_tokens: 16000,
     // Opus: a safety decline is retried on Anthropic's recommended fallback model. Haiku 4.5 has no effort setting.
-    ...(claudeModel() === CLAUDE_MODEL ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
-    ...(claudeModel().includes('haiku') ? {} : { output_config: { effort: run.oneShot ? 'low' as const : 'medium' as const } }),
+    ...(model === CLAUDE_MODEL ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
+    ...(model.includes('haiku') ? {} : { output_config: { effort: run.oneShot ? 'low' as const : 'medium' as const } }),
     system: run.system,
     messages: run.oneShot ? [user] : [...claudeHistory, user],
     ...(!run.oneShot && hasToolTurns() ? { tools: CLAUDE_TOOLS, tool_choice: { type: 'none' as const } } : {})
@@ -365,7 +402,8 @@ async function askClaude(apiKey: string, prompt: string, att: RegExpExecArray[],
   let final: Anthropic.Beta.BetaMessage
   try {
     final = await stream.finalMessage()
-      chatCost += spend.record(final.model ?? claudeModel(), final.usage)
+    const usd = spend.record(final.model ?? model, final.usage)
+    if (!run.oneShot) chatCost += usd // one-off jobs (quick actions, watches, translation) count in the month, not the chat
   } catch (e) {
     if (e instanceof Anthropic.APIUserAbortError) return
     if (e instanceof Anthropic.AuthenticationError) throw new Error('Anthropic rejected the API key. Add it again in the AI panel.')

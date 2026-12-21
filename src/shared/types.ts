@@ -118,6 +118,8 @@ export interface Settings {
   appRail: boolean // side apps rail (WhatsApp, Discord, Spotify…)
   aiSelectMenu: boolean // Explain / Translate / Rewrite menu when text is selected on a page
   customThemes: CustomTheme[]
+  mouseGestures: boolean // hold the right button and draw: back, forward, new tab, close…
+  translateTo: string // language for Translate page
 }
 
 export interface DownloadInfo {

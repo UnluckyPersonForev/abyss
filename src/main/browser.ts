@@ -1,8 +1,5 @@
 // The browser window: UI view (React) underneath, the active tab's view on top of the content area.
-import {
-  app, BaseWindow, WebContentsView, WebContents, Menu, MenuItem, clipboard, session, Session, shell,
-  ipcMain, Input, nativeTheme, dialog, screen, globalShortcut
-} from 'electron'
+import { app, BaseWindow, WebContentsView, WebContents, Menu, MenuItem, clipboard, session, Session, shell, ipcMain, Input, nativeTheme, dialog, screen, globalShortcut, ClipboardItem } from 'electron'
 import { join, parse } from 'path'
 import { existsSync, writeFileSync } from 'fs'
 import { Tab, NEWTAB, GAMES, AI, isInternal } from './tabs'
@@ -17,6 +14,10 @@ import * as skills from './skills'
 import * as themeAssets from './themeAssets'
 import * as imageTools from './imageTools'
 import { Layer } from './layer'
+import * as clip from './clipboardHistory'
+import * as shots from './screenshot'
+import * as watches from './watches'
+import { translatePage } from './translate'
 import { runTool, type AgentHost } from './agent'
 import * as updater from './updater'
 import * as importer from './importer'
@@ -136,6 +137,12 @@ export class Browser {
     this.win.contentView.addChildView(this.ui)
     this.layoutUi()
     this.layer = new Layer(this.win)
+    clip.start()
+    watches.start({
+      session: (identity) => this.sessionFor(this.identityExists(identity) ? identity : this.defaultIdentity(this.activeSpace)),
+      judge: (condition, page) => ai.judgeWatch(condition, page),
+      open: (url) => { this.newTab(url); this.win.show(); this.win.focus() }
+    })
     this.win.on('resize', () => this.layoutUi())
     this.win.on('close', () => this.saveNow())
     this.ui.webContents.on('before-input-event', (e, input) => { if (this.shortcut(input, null)) e.preventDefault() })
@@ -407,6 +414,21 @@ export class Browser {
       this.win.focus()
       this.send('ai-attach', { text: text.slice(0, 20000) })
     })
+    ipcMain.handle('abyss-gestures-on', (e) => !!this.tabOf(e.sender) && this.settings.mouseGestures !== false)
+    ipcMain.on('abyss-gesture', (e, dirs: string) => {
+      const t = this.tabOf(e.sender)
+      if (!t || this.settings.mouseGestures === false) return
+      const wc = t.wc
+      const act: Record<string, () => void> = {
+        L: () => wc?.navigationHistory.goBack(),
+        R: () => wc?.navigationHistory.goForward(),
+        D: () => { this.newTab(NEWTAB, { after: t, identity: t.identity }); this.ui.webContents.focus(); this.send('command', 'focus-address') },
+        U: () => this.reopenClosed(),
+        DR: () => this.close(t.id),
+        UD: () => wc?.reload()
+      }
+      act[String(dirs)]?.()
+    })
     ipcMain.on('abyss-mini-cmd', (e, cmd: string) => { if (this.mini && e.sender === this.mini.tab.wc) this.miniCmd(cmd) })
     ipcMain.on('abyss-pw-user', (e, username: string) => {
       const origin = frameOrigin(e)
@@ -611,6 +633,8 @@ export class Browser {
     if ((c && k === 'l') || (input.alt && k === 'd') || k === 'f6') { ui('focus-address'); return true }
     if (c && k === 'k') { ui('palette'); return true }
     if (c && input.shift && k === 'a') { this.aiCapture(); return true }
+    if (c && input.shift && k === 'v') { this.clipMenu(tab?.wc ?? this.ui.webContents); return true }
+    if (c && input.shift && k === 's') { this.api.screenshot('visible'); return true }
     if (c && k === 'f') { ui('find'); return true }
     if (c && k === 'd') { this.api.toggleBookmark(); return true }
     if (c && k === 'j') { ui('downloads'); return true }
@@ -681,6 +705,12 @@ export class Browser {
         { label: 'Save page as…', click: () => this.savePage(tab) },
         { label: 'Print…', click: () => wc.print() },
         { label: 'View page source', click: () => this.newTab('view-source:' + tab.url, { after: tab }) },
+        { label: 'Translate page to ' + (this.settings.translateTo || 'English'), click: () => this.api.translatePage() },
+        { label: 'Take screenshot', submenu: [
+          { label: 'Visible part', click: () => this.api.screenshot('visible') },
+          { label: 'Whole page', click: () => this.api.screenshot('full') },
+          { label: 'Select an area', click: () => this.api.screenshot('area') }
+        ] },
         { label: 'Ask AI about this page', accelerator: 'Ctrl+Shift+A', click: () => this.aiCapture() },
         { type: 'separator' }
       )
@@ -711,6 +741,21 @@ export class Browser {
   // ---------- agent mode: what the AI may do with the tabs (tools live in agent.ts) ----------
   private confirms = new Map<number, (ok: boolean) => void>()
   private confirmSeq = 1
+  // ---------- clipboard history (Ctrl+Shift+V) ----------
+  clipMenu(target: Electron.WebContents): void {
+    const list = clip.list()
+    const line = (t: string) => { const s = t.replace(/\s+/g, ' ').trim(); return s.length > 60 ? s.slice(0, 60) + '…' : s }
+    const ago = (at: number) => { const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'now' : m < 60 ? m + ' min' : Math.round(m / 60) + ' h' }
+    const items: (Electron.MenuItemConstructorOptions & { img?: string })[] = list.length
+      ? list.map((c) => ({
+          label: c.kind === 'text' ? line(c.text ?? '') : `Picture ${c.size}`, img: c.thumb, accelerator: ago(c.at),
+          click: async () => { await clip.use(c.id); if (!target.isDestroyed()) { target.focus(); target.paste() } }
+        }))
+      : [{ label: 'Nothing copied yet', enabled: false }]
+    items.push({ type: 'separator' }, { label: 'Clear clipboard history', enabled: list.length > 0, click: () => clip.clear() })
+    this.layer.menu(items, target, { title: 'Clipboard', highlightFirst: true })
+  }
+
   // ---------- the AI's "browser" tool: the browser's own features, by action name (list in agent.ts) ----------
   private async browserAction(action: string, a: Record<string, any>, confirm: (q: string) => Promise<boolean>): Promise<string> {
     const j = (x: unknown) => JSON.stringify(x)
@@ -785,6 +830,27 @@ export class Browser {
         const n = this.newTab('https://www.google.com/search?q=' + encodeURIComponent(String(a.query)))
         this.send('ai-open-panel', null)
         return `Opened a Google search for "${a.query}" in tab ${n.id}.`
+      }
+      case 'translate_page': {
+        const n = await this.api.translatePage(a.name ? String(a.name) : undefined, a.tab_id ? Number(a.tab_id) : undefined)
+        return `Translating ${n} pieces of text into ${a.name || this.settings.translateTo || 'English'} (shown in the page as they arrive).`
+      }
+      case 'watch_page': {
+        const p = parsed() as { url?: string; condition?: string; every_minutes?: number }
+        const t = a.tab_id ? this.tabs.find((x) => x.id === Number(a.tab_id)) : this.active
+        const url = p.url || (t && !isInternal(t.url) ? t.url : '')
+        if (!url || !p.condition) throw new Error('json needs condition and either url or a tab_id.')
+        await ask(`Watch ${url.replace(/^https?:\/\//, '').slice(0, 60)} and tell you when: ${p.condition}?`)
+        const w = watches.add({ url, title: t?.url === url ? t.title : url, condition: p.condition, every: p.every_minutes, identity: t?.identity ?? this.defaultIdentity(this.activeSpace) })
+        return `Watching it every ${w.every} min (while Abyss is open). The user gets a notification when it happens; they see it in the Watches tab on the full AI page.`
+      }
+      case 'watches': return j(watches.list().map((w) => ({ id: w.id, title: w.title, condition: w.condition, every: w.every, status: w.status, last: w.note })))
+      case 'watch_remove': {
+        const w = watches.list().find((x) => x.id === a.name || x.title.toLowerCase().includes(String(a.name ?? '').toLowerCase()))
+        if (!w) throw new Error('No such watch. Use action watches.')
+        await ask(`Stop watching "${w.title.slice(0, 60)}"?`)
+        watches.remove(w.id)
+        return 'Removed.'
       }
       case 'activate_tab': { const t = tab(); if (t.spaceId !== this.activeSpace) this.api.switchSpace(t.spaceId); this.activate(t.id); return 'Done.' }
       case 'close_tab': tab(); this.api.close(Number(a.tab_id)); return 'Closed (reopen_closed_tab brings it back).'
@@ -1636,6 +1702,35 @@ export class Browser {
     },
     aiCapture: () => this.aiCapture(),
     aiSetModel: (m: string) => ai.setClaudeModel(String(m)),
+    // screenshots: captured here, edited in the UI (ScreenshotEditor)
+    screenshot: async (mode: 'visible' | 'full' | 'area' = 'visible') => {
+      const t = this.active
+      if (!t?.wc || isInternal(t.url)) { this.send('shot-edit', { error: 'Open a web page first.' }); return }
+      const full = mode === 'full' ? await shots.fullPage(t.wc) : null
+      const image = full ? full.url : await shots.visible(t.wc)
+      this.send('shot-edit', { image, title: t.title, url: t.url, mode, cut: !!full?.cut })
+    },
+    screenshotSave: async (dataUrl: string, name: string) => {
+      const r = await dialog.showSaveDialog({ defaultPath: String(name || 'Screenshot').replace(/[\\/:*?"<>|]/g, '_').slice(0, 80) + '.png', filters: [{ name: 'PNG picture', extensions: ['png'] }] })
+      if (r.canceled || !r.filePath) return false
+      writeFileSync(r.filePath, Buffer.from(String(dataUrl).replace(/^data:image\/\w+;base64,/, ''), 'base64'))
+      return true
+    },
+    screenshotCopy: async (dataUrl: string) => {
+      const png = Buffer.from(String(dataUrl).replace(/^data:image\/\w+;base64,/, ''), 'base64')
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })])
+      return true
+    },
+    translatePage: async (lang?: string, tabId?: number) => {
+      const t = tabId ? this.tabs.find((x) => x.id === tabId) : this.active
+      if (!t?.wc || isInternal(t.url)) throw new Error('Open a web page first.')
+      return translatePage(t.wc, String(lang || this.settings.translateTo || 'English'), (texts, l) => ai.translateTexts(texts, l))
+    },
+    clipboardMenu: () => this.clipMenu(this.active?.wc ?? this.ui.webContents),
+    watchList: () => watches.list(),
+    watchRemove: (id: string) => watches.remove(String(id)),
+    watchPause: (id: string, paused: boolean) => watches.setPaused(String(id), !!paused),
+    watchCheck: (id: string) => watches.check(String(id)),
     aiSetEffort: (e: string) => ai.setEffort(String(e)),
     aiSpend: () => ai.spendSummary(),
     aiTheme: (description: string) => ai.makeTheme(String(description)),

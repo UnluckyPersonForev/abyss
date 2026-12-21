@@ -5,7 +5,7 @@
 import { WebContentsView, screen, type BaseWindow, type MenuItemConstructorOptions, MenuItem, type WebContents } from 'electron'
 
 type Tpl = MenuItemConstructorOptions | MenuItem
-interface Row { id?: number; label?: string; sep?: boolean; enabled?: boolean; checked?: boolean; radio?: boolean; accel?: string; sub?: Row[] }
+interface Row { id?: number; label?: string; sep?: boolean; enabled?: boolean; checked?: boolean; radio?: boolean; accel?: string; sub?: Row[]; img?: string }
 
 const ROLES: Record<string, [string, string, (wc: WebContents) => void]> = {
   undo: ['Undo', 'Ctrl+Z', (w) => w.undo()], redo: ['Redo', 'Ctrl+Y', (w) => w.redo()],
@@ -19,6 +19,9 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden;font:13px 
 @keyframes in{from{opacity:0;transform:translateY(-3px) scale(.98)}to{opacity:1;transform:none}}
 .i{display:flex;align-items:center;gap:10px;height:30px;padding:0 10px 0 8px;border-radius:7px;cursor:default;white-space:nowrap}
 .i .c{width:16px;flex:none;color:var(--accent,#22d3ee);text-align:center}
+.i img{height:24px;max-width:64px;border-radius:4px;border:1px solid var(--line,#1a2850);flex:none}
+.i.tall{height:34px}
+.h{padding:6px 10px 4px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted,#7f93bd)}
 .i .l{flex:1;overflow:hidden;text-overflow:ellipsis}
 .i .k{color:var(--muted,#7f93bd);font-size:11.5px;margin-left:18px}
 .i .s{color:var(--muted,#7f93bd)}
@@ -48,9 +51,11 @@ function menu(rows,x,y,depth){
   rows.forEach((r,i)=>{
     if(r.sep){const s=document.createElement('div');s.className='sep';el.appendChild(s);return}
     const it=document.createElement('div');it.className='i'+(r.enabled===false?' off':'')
-    it.innerHTML='<span class="c"></span><span class="l"></span>'+(r.accel?'<span class="k"></span>':'')+(r.sub?'<span class="s">›</span>':'')
+    if(r.img)it.classList.add('tall')
+    it.innerHTML='<span class="c"></span>'+(r.img?'<img>':'')+'<span class="l"></span>'+(r.accel?'<span class="k"></span>':'')+(r.sub?'<span class="s">›</span>':'')
     it.querySelector('.c').textContent=r.checked?(r.radio?'●':'✓'):''
     it.querySelector('.l').textContent=r.label||''
+    if(r.img)it.querySelector('img').src=r.img
     if(r.accel)it.querySelector('.k').textContent=r.accel
     it.onmouseenter=()=>{hl(depth,i);if(r.sub&&r.enabled!==false)openSub(depth,i);else closeFrom(depth+1)}
     it.onmousedown=(e)=>{e.preventDefault();e.stopPropagation();act(depth,i)}
@@ -61,13 +66,13 @@ function menu(rows,x,y,depth){
   el.style.top=Math.max(4,Math.min(y,H-b.height-4))+'px'
   return st
 }
-function items(d){return [...open[d].el.children]}
+function items(d){return [...open[d].el.children].filter((n)=>!n.classList.contains('h'))}
 function hl(d,i){const s=open[d];if(!s)return;s.hi=i;items(d).forEach((n,j)=>n.classList.toggle('hi',j===i&&!s.rows[j].sep))}
 function openSub(d,i){const r=open[d].rows[i];const b=items(d)[i].getBoundingClientRect();const st=menu(r.sub,b.right+2,b.top-5,d+1);
   const sb=st.el.getBoundingClientRect();if(sb.left<b.right)st.el.style.left=Math.max(4,b.left-sb.width-2)+'px'}
 function act(d,i){const r=open[d].rows[i];if(!r||r.sep||r.enabled===false)return;if(r.sub){openSub(d,i);hl(d+1,first(d+1,1));return}send('#pick:'+r.id)}
 function first(d,dir,from){const rows=open[d].rows;let i=from==null?(dir>0?-1:rows.length):from;for(let n=0;n<rows.length;n++){i=(i+dir+rows.length)%rows.length;if(!rows[i].sep&&rows[i].enabled!==false)return i}return -1}
-window.showMenu=(rows,x,y,vars)=>{theme(vars);document.body.innerHTML='';open=[];menu(rows,x,y,0)}
+window.showMenu=(rows,x,y,vars,o)=>{theme(vars);document.body.innerHTML='';open=[];const st=menu(rows,x,y,0);if(o&&o.title){const h=document.createElement('div');h.className='h';h.textContent=o.title;st.el.prepend(h);st.el.style.top=Math.max(4,Math.min(parseFloat(st.el.style.top),innerHeight-st.el.getBoundingClientRect().height-4))+'px'}if(o&&o.highlightFirst)hl(0,first(0,1))}
 window.showTip=(text,vars)=>{theme(vars);document.body.innerHTML='';open=[];const t=document.createElement('div');t.className='tip';t.textContent=text;document.body.appendChild(t);const b=t.getBoundingClientRect();return {w:Math.ceil(b.width),h:Math.ceil(b.height)}}
 window.showDialog=(o,vars)=>{theme(vars);document.body.innerHTML='';open=[]
   const dim=document.createElement('div');dim.className='dim';const d=document.createElement('div');d.className='d';dim.appendChild(d)
@@ -142,7 +147,7 @@ export class Layer {
       const role = t.role ? String(t.role).toLowerCase() : ''
       const r = ROLES[role]
       const id = this.seq++
-      const row: Row = { id, label: t.label || r?.[0] || role, enabled: t.enabled !== false, accel: r?.[1] ?? (typeof t.accelerator === 'string' ? t.accelerator : undefined), checked: !!t.checked, radio: t.type === 'radio' }
+      const row: Row = { id, img: (t as { img?: string }).img, label: t.label || r?.[0] || role, enabled: t.enabled !== false, accel: r?.[1] ?? (typeof t.accelerator === 'string' ? t.accelerator : undefined), checked: !!t.checked, radio: t.type === 'radio' }
       const sub = t.submenu
       if (sub) row.sub = this.rows(Array.isArray(sub) ? sub : (sub as Electron.Menu).items, wc)
       else if (r) this.actions.set(id, () => { if (wc && !wc.isDestroyed()) r[2](wc) })
@@ -155,7 +160,7 @@ export class Layer {
   }
 
   /** Shows a right-click style menu at the mouse pointer. Takes the same templates as Electron's Menu. */
-  async menu(tpl: Tpl[], wc?: WebContents): Promise<void> {
+  async menu(tpl: Tpl[], wc?: WebContents, opts: { title?: string; highlightFirst?: boolean } = {}): Promise<void> {
     this.hide()
     await this.ready
     const rows = this.rows(tpl, wc)
@@ -165,7 +170,7 @@ export class Layer {
     this.mode = 'menu'
     this.top(this.full())
     this.view.webContents.focus()
-    await this.view.webContents.executeJavaScript(`showMenu(${JSON.stringify(rows)}, ${c.x - b.x + 2}, ${c.y - b.y + 2}, ${JSON.stringify(this.vars)})`)
+    await this.view.webContents.executeJavaScript(`showMenu(${JSON.stringify(rows)}, ${c.x - b.x + 2}, ${c.y - b.y + 2}, ${JSON.stringify(this.vars)}, ${JSON.stringify(opts)})`)
   }
 
   /** A tooltip next to the given box (UI coordinates), or none. */

@@ -207,6 +207,8 @@ export const defaultSettings: Settings = {
   appRail: true,
   aiSelectMenu: true,
   customThemes: [],
+  mouseGestures: true,
+  translateTo: 'English',
   allowlist: [],
   limits: {
     ramOn: false, ramMB: 4096,

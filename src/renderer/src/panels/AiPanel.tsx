@@ -488,7 +488,7 @@ const when = (t: number) => {
 
 // Saved chats on the full AI page: newest first, searchable by any word in them.
 function ChatList({ current, refresh, onOpen, onNew, busy }: { current: string; refresh: number; onOpen: (id: string) => void; onNew: () => void; busy: boolean }) {
-  const [tab, setTab] = useState<'chats' | 'skills'>('chats')
+  const [tab, setTab] = useState<'chats' | 'skills' | 'watches'>('chats')
   const [q, setQ] = useState('')
   const [rows, setRows] = useState<ChatRow[]>([])
   const [n, setN] = useState(0)
@@ -501,8 +501,9 @@ function ChatList({ current, refresh, onOpen, onNew, busy }: { current: string; 
       <div className="ai-provider ai-histtabs">
         <button className={tab === 'chats' ? 'on' : ''} onClick={() => setTab('chats')}>Chats</button>
         <button className={tab === 'skills' ? 'on' : ''} onClick={() => setTab('skills')}>Skills</button>
+        <button className={tab === 'watches' ? 'on' : ''} onClick={() => setTab('watches')}>Watches</button>
       </div>
-      {tab === 'skills' ? <Skills refresh={refresh} /> : <>
+      {tab === 'watches' ? <Watches /> : tab === 'skills' ? <Skills refresh={refresh} /> : <>
       <button className="btn primary wide" onClick={onNew} disabled={busy}><Icon name="plus" size={14} /> New chat</button>
       <label className="ai-search"><Icon name="search" size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chats" /></label>
       <div className="ai-chats">
@@ -517,6 +518,36 @@ function ChatList({ current, refresh, onOpen, onNew, busy }: { current: string; 
       </div>
       </>}
     </aside>
+  )
+}
+
+type WatchRow = { id: string; url: string; title: string; condition: string; every: number; status: string; note?: string; lastCheck: number }
+// Pages the AI is watching for the user ("tell me when this drops under $500").
+function Watches() {
+  const [rows, setRows] = useState<WatchRow[]>([])
+  const [n, setN] = useState(0)
+  useEffect(() => { call<WatchRow[]>('watchList').then(setRows); const t = setInterval(() => setN((x) => x + 1), 30000); return () => clearInterval(t) }, [n])
+  const again = () => setN((x) => x + 1)
+  const when = (t: number) => (t ? new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'not yet')
+  return (
+    <>
+      <p className="muted small">Ask the AI to watch a page, e.g. “tell me when this drops under $500”. It checks while Abyss is open and only asks the AI when the page changes.</p>
+      <div className="ai-chats">
+        {!rows.length && <p className="muted small">Nothing watched yet.</p>}
+        {rows.map((w) => (
+          <div key={w.id} className={'ai-watch ' + w.status}>
+            <b title={w.url} onClick={() => call('newTab', w.url)}>{w.title}</b>
+            <span>{w.condition}</span>
+            <small>{w.status === 'done' ? '✓ Happened: ' + (w.note ?? '') : w.status === 'paused' ? 'Paused' : `Every ${w.every} min · checked ${when(w.lastCheck)}${w.note ? ' · ' + w.note : ''}`}</small>
+            <div className="ai-watch-act">
+              {w.status !== 'done' && <button className="link small" onClick={() => call('watchPause', w.id, w.status !== 'paused').then(again)}>{w.status === 'paused' ? 'Resume' : 'Pause'}</button>}
+              {w.status === 'watching' && <button className="link small" onClick={() => call('watchCheck', w.id).then(again)}>Check now</button>}
+              <button className="link small" onClick={() => call('watchRemove', w.id).then(again)}>Remove</button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
   )
 }
 

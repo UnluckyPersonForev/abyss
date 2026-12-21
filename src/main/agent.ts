@@ -71,7 +71,8 @@ export const BROWSER_ACTIONS = [
   'state', 'settings', 'set_settings', 'open', 'google', 'activate_tab', 'close_tab', 'reopen_closed_tab', 'pin_tab', 'mute_tab', 'sleep_tab', 'duplicate_tab', 'move_tab_to_space', 'split_with', 'unsplit', 'zoom',
   'create_space', 'update_space', 'switch_space', 'delete_space', 'create_profile', 'update_profile', 'set_default_profile', 'delete_profile',
   'themes', 'create_theme', 'theme_background', 'delete_theme', 'bookmarks', 'bookmark_active_tab', 'history', 'search_visited_pages', 'clear_history', 'clear_downloads', 'clear_page_text',
-  'vpn_status', 'vpn_servers', 'vpn_connect', 'vpn_disconnect', 'check_updates', 'extensions', 'open_game_hub'
+  'vpn_status', 'vpn_servers', 'vpn_connect', 'vpn_disconnect', 'check_updates', 'extensions', 'open_game_hub',
+  'translate_page', 'watch_page', 'watches', 'watch_remove'
 ]
 export const POWER_TOOLS: typeof TOOLS = [
   {
@@ -85,6 +86,7 @@ create_profile name color · update_profile profile_id name color on (VPN for th
 themes · create_theme json=<theme JSON as described for abyss-theme blocks> (saves and applies it) · theme_background name=<your theme's name> json=<background object: {"file"} | {"image_url"} | {"svg"} | {"css"}, plus "dim"> · delete_theme name
 bookmarks · bookmark_active_tab · history query · search_visited_pages query (full text of pages visited before) · clear_history · clear_downloads · clear_page_text
 vpn_status · vpn_servers · vpn_connect name (server id, optional) · vpn_disconnect · check_updates · extensions · open_game_hub
+translate_page name=<language, default the user's> tab_id (in place, keeps the layout) · watch_page tab_id json={"condition": "what to wait for, e.g. price below $500", "url": optional, "every_minutes": 10-1440, default 60} (checks in the background, notifies the user once it is true) · watches · watch_remove name=<id or title>
 Creating, deleting, clearing, VPN and security settings ask the user first. Passwords and API keys are not reachable.`,
     input_schema: {
       type: 'object',

@@ -353,3 +353,71 @@ addEventListener('keyup', (e) => { if (e.shiftKey && /^(Arrow|Home|End)/.test(e.
 addEventListener('mousedown', (e) => { if (aiHost && !(e.target as Element)?.closest?.('abyss-ai')) aiClose() }, true)
 addEventListener('keydown', (e) => { if (e.key === 'Escape') aiClose() }, true)
 addEventListener('scroll', () => { if (aiHost && !aiReq) aiClose() }, true)
+
+// ---------- mouse gestures: hold the right button and draw ----------
+// ← back · → forward · ↓ new tab · ↑ reopen closed tab · ↓→ close tab · ↑↓ reload.
+// A trail follows the mouse; a gesture cancels the right-click menu, a plain right-click still opens it.
+let gOn: Promise<boolean> | null = null
+let gesture: { pts: [number, number][]; cv: HTMLCanvasElement | null; host: HTMLElement | null } | null = null
+let swallowMenu = false
+let gEnabled: boolean | null = null // null until the first answer from the browser
+
+function gestureDirs(pts: [number, number][]): string {
+  const STEP = 30
+  let dirs = ''
+  let [ax, ay] = pts[0]
+  for (const [x, y] of pts) {
+    const dx = x - ax, dy = y - ay
+    if (Math.abs(dx) < STEP && Math.abs(dy) < STEP) continue
+    const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'R' : 'L') : (dy > 0 ? 'D' : 'U')
+    if (dirs[dirs.length - 1] !== d) dirs += d
+    ax = x; ay = y
+  }
+  return dirs.slice(0, 3)
+}
+function gestureEnd() {
+  gesture?.host?.remove()
+  gesture = null
+}
+addEventListener('mousedown', (e) => {
+  if (e.button !== 2 || !e.isTrusted) return
+  gOn ??= ipcRenderer.invoke('abyss-gestures-on').catch(() => false).then((v: boolean) => (gEnabled = !!v))
+  if (gEnabled === false) return // switched off in Settings
+  gesture = { pts: [[e.clientX, e.clientY]], cv: null, host: null }
+}, true)
+addEventListener('mousemove', (e) => {
+  if (!gesture) return
+  if (!(e.buttons & 2)) return gestureEnd()
+  gesture.pts.push([e.clientX, e.clientY])
+  const [x0, y0] = gesture.pts[0]
+  if (!gesture.cv && Math.hypot(e.clientX - x0, e.clientY - y0) > 12) {
+    const host = document.createElement('abyss-gesture')
+    const root = host.attachShadow({ mode: 'closed' })
+    const cv = document.createElement('canvas')
+    cv.width = innerWidth; cv.height = innerHeight
+    cv.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none'
+    root.appendChild(cv)
+    document.documentElement.appendChild(host)
+    gesture.cv = cv; gesture.host = host
+  }
+  const cv = gesture.cv
+  if (!cv) return
+  const g = cv.getContext('2d')!
+  g.clearRect(0, 0, cv.width, cv.height)
+  g.lineWidth = 4; g.lineCap = 'round'; g.lineJoin = 'round'
+  g.strokeStyle = 'rgba(34, 211, 238, .85)'
+  g.shadowColor = 'rgba(34, 211, 238, .6)'; g.shadowBlur = 10
+  g.beginPath()
+  gesture.pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)))
+  g.stroke()
+}, true)
+addEventListener('mouseup', async (e) => {
+  if (e.button !== 2 || !gesture) return
+  const dirs = gesture.cv ? gestureDirs(gesture.pts) : ''
+  gestureEnd()
+  if (!dirs) return
+  swallowMenu = true // the menu event comes right after mouseup
+  setTimeout(() => { swallowMenu = false }, 400)
+  if (await gOn) ipcRenderer.send('abyss-gesture', dirs)
+}, true)
+addEventListener('contextmenu', (e) => { if (swallowMenu) { e.preventDefault(); e.stopImmediatePropagation(); swallowMenu = false } }, true)
