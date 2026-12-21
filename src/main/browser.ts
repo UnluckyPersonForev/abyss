@@ -1572,6 +1572,7 @@ export class Browser {
     aiSetKey: (p: ai.Provider, key: string) => ai.setKey(p, key),
     aiRemoveKey: (p: ai.Provider) => ai.removeKey(p),
     aiReset: () => ai.reset(),
+    aiNote: (text: string) => ai.addNote(String(text)),
     aiStop: () => {
       ai.stop()
       for (const r of this.confirms.values()) r(false) // a pending permission question counts as "no"

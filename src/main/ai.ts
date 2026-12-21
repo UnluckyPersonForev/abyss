@@ -121,12 +121,21 @@ export function reset(): void {
   claudeHistory = []
   geminiHistory = []
   chatId = ''
+  dropBlock = false
 }
+
+// Claude's thinking blocks are signed against everything before them (system prompt, tools, earlier
+// messages), so the Claude history is append-only: nothing already sent is ever rewritten. A chat
+// that broke anyway (saved by an older version, or the tool list changed with an update) gets one
+// retry with drop_block, remembered for that chat.
+let dropBlock = false
+const BINDING_BETA = 'thinking-binding-controls-2026-08-01'
+const isBindingError = (e: unknown) => e instanceof Anthropic.BadRequestError && /thinking block|bound to a different conversation|block_binding/i.test(e.message)
 
 // ---- saved chats: one JSON file per chat (display messages + the provider's own history) and a small index ----
 type ShownMsg = { role: 'user' | 'ai'; text: string; [k: string]: unknown }
 interface ChatMeta { id: string; title: string; updated: number; provider: Provider; text: string }
-interface ChatFile { id: string; title: string; created: number; updated: number; provider: Provider; model: string; msgs: ShownMsg[]; claude: unknown[]; gemini: unknown[] }
+interface ChatFile { id: string; title: string; created: number; updated: number; provider: Provider; model: string; msgs: ShownMsg[]; claude: unknown[]; gemini: unknown[]; dropBlock?: boolean }
 const INDEX = 'ai-chats.json'
 const chatsDir = () => { const d = join(app.getPath('userData'), 'ai-chats'); mkdirSync(d, { recursive: true }); return d }
 const chatPath = (id: string) => join(chatsDir(), id.replace(/[^\w-]/g, '') + '.json')
@@ -141,7 +150,7 @@ export function saveChat(msgs: ShownMsg[]): string {
   const first = msgs.find((m) => m.role === 'user')?.text ?? 'Chat'
   const file: ChatFile = {
     id: chatId, title: prev?.title ?? first.replace(/\s+/g, ' ').slice(0, 80), created: prev?.created ?? now, updated: now,
-    provider: keys().provider, model: keys().provider === 'claude' ? claudeModel() : geminiModel, msgs, claude: claudeHistory, gemini: geminiHistory
+    provider: keys().provider, model: keys().provider === 'claude' ? claudeModel() : geminiModel, msgs, claude: claudeHistory, gemini: geminiHistory, dropBlock
   }
   writeFileSync(p, JSON.stringify(file))
   const index = readJson<ChatMeta[]>(INDEX, []).filter((c) => c.id !== chatId)
@@ -172,10 +181,9 @@ export function openChat(id: string): { msgs: ShownMsg[]; state: AiState; curren
   geminiHistory = []
   if (keys().provider === f.provider) {
     if (f.provider === 'claude') {
-      const sameModel = f.model === claudeModel()
-      // thinking blocks are tied to the model that wrote them: drop them when the model has changed since
-      claudeHistory = (f.claude as Anthropic.Beta.BetaMessageParam[]).map((m) => sameModel || !Array.isArray(m.content) ? m
-        : ({ ...m, content: (m.content as { type: string }[]).filter((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking') } as Anthropic.Beta.BetaMessageParam))
+      // sent back exactly as saved: the API itself leaves out thinking the current model can't read
+      claudeHistory = f.claude as Anthropic.Beta.BetaMessageParam[]
+      dropBlock = !!f.dropBlock
     } else geminiHistory = f.gemini as typeof geminiHistory
   } else {
     for (let i = 0; i + 1 < f.msgs.length; i += 2) {
@@ -237,6 +245,21 @@ export async function makeTheme(description: string): Promise<unknown> {
 interface Run { system: string; oneShot: boolean; setAbort: (f: () => void) => void }
 const CHAT: Run = { system: SYSTEM, oneShot: false, setAbort: (f) => { abort = f } }
 
+// Messages the user sends while the AI is working reach it at its next step (appended, never inserted).
+let notes: string[] = []
+let steerable = false
+export function addNote(text: string): boolean {
+  if (!busy || !steerable || !String(text ?? '').trim()) return false
+  notes.push(String(text).trim().slice(0, 4000))
+  return true
+}
+const takeNotes = () => {
+  if (!notes.length) return ''
+  const t = 'The user added this while you were working:\n' + notes.join('\n\n')
+  notes = []
+  return t
+}
+
 export function stop(): void {
   halt = true
   abort?.()
@@ -270,12 +293,13 @@ export async function ask(q: Ask, onDelta: (t: string) => void): Promise<void> {
     .filter((m): m is RegExpExecArray => !!m)
   busy = true
   halt = false
+  notes = []
   try {
     // Every chat can use the browser and skill tools; Agent mode adds the tools that work inside pages.
     if (!host) throw new Error('The AI is not ready yet.')
     const page = true // the Agent switch is gone: every chat can work in pages; major actions ask first
     const tabs = host.tabs().map((t) => `tab ${t.id}${t.active ? ' (in front)' : ''}: ${t.title} — ${t.url}`).join('\n')
-    const p = page ? `Open tabs:\n${tabs || '(no web pages open)'}\n\n${prompt}` : prompt
+    const p = `<saved_skills>\n${skills.index()}\n</saved_skills>\n\n` + (page ? `Open tabs:\n${tabs || '(no web pages open)'}\n\n${prompt}` : prompt)
     if (keys().provider === 'claude') await agentClaude(key, p, att, onDelta, page)
     else if (q.video) await askGemini(key, prompt, att, onDelta, q.video) // Gemini watches the video itself; streamed, no tools
     else await agentGemini(key, p, att, onDelta, page)
@@ -410,10 +434,8 @@ const GEMINI_TOOLS = geminiTools([...TOOLS, ...POWER_TOOLS])
 const POWER_SYSTEM = `
 
 You can also run the browser itself with the browser tool: open web addresses and Google searches, settings, tabs, Spaces, profiles, themes, VPN, history, bookmarks. When the user asks for a change, make it and say in a few words what you changed.
-Skills are instructions you saved earlier for a kind of task. When a task matches one below, load it with skill_read first and follow it. When the user shows you how they want something done and will want it again, or asks you to remember a way of doing it, save it with skill_save and say so.
-Saved skills:
-`
-const systemFor = (page: boolean) => (page ? AGENT_SYSTEM : SYSTEM) + POWER_SYSTEM + skills.index()
+Skills are instructions you saved earlier for a kind of task. Each message from the user starts with the current list of saved skills; when a task matches one, load it with skill_read first and follow it. When the user shows you how they want something done and will want it again, or asks you to remember a way of doing it, save it with skill_save and say so.`
+const systemFor = (page: boolean) => (page ? AGENT_SYSTEM : SYSTEM) + POWER_SYSTEM
 // Tools stay declared when a chat continues without Agent mode, if its history already holds page-tool calls.
 const PAGE_TOOL_NAMES = new Set(TOOLS.map((t) => t.name))
 const hasPageCalls = (msgs: Anthropic.Beta.BetaMessageParam[]) =>
@@ -422,17 +444,11 @@ const hasToolTurns = () => claudeHistory.some((m) => Array.isArray(m.content) &&
 const OLD = '[Older result removed to save space. Read the page again if you need it.]'
 const step = (name: string, input: unknown, onDelta: (t: string) => void) => onDelta(`\n\n_→ ${describe(name, (input ?? {}) as Record<string, unknown>)}_\n\n`)
 
-/** Page reads are big: keep the last two in full, shrink the older ones. */
-function compactClaude(msgs: Anthropic.Beta.BetaMessageParam[]) {
-  const withResults = msgs.map((m, i) => (m.role === 'user' && Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_result') ? i : -1)).filter((i) => i >= 0)
-  for (const i of withResults.slice(0, -2)) {
-    for (const b of msgs[i].content as Anthropic.Beta.BetaContentBlockParam[]) {
-      if (b.type === 'tool_result' && (Array.isArray(b.content) || String(b.content ?? '').length > 400)) b.content = OLD
-    }
-  }
-}
-
 async function agentClaude(apiKey: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void, page: boolean) {
+  steerable = true
+  try { await agentClaudeLoop(apiKey, prompt, att, onDelta, page) } finally { steerable = false }
+}
+async function agentClaudeLoop(apiKey: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void, page: boolean) {
   const client = new Anthropic({ apiKey })
   const content: Anthropic.Beta.BetaContentBlockParam[] = []
   for (const a of att) {
@@ -451,8 +467,10 @@ async function agentClaude(apiKey: string, prompt: string, att: RegExpExecArray[
     const stream = client.beta.messages.stream({
       model: claudeModel(),
       max_tokens: 16000,
-      ...(claudeModel() === CLAUDE_MODEL ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
+      betas: [...(claudeModel() === CLAUDE_MODEL ? ['server-side-fallback-2026-07-01'] : []), ...(dropBlock ? [BINDING_BETA] : [])],
+      ...(claudeModel() === CLAUDE_MODEL ? { fallbacks: 'default' as const } : {}),
       ...(claudeModel().includes('haiku') ? {} : { output_config: { effort: 'medium' as const } }),
+      ...(dropBlock && !claudeModel().includes('haiku') ? { thinking: { type: 'adaptive' as const, block_binding: { prefix_mismatch_behavior: 'drop_block' as const } } } : {}),
       system: systemFor(page),
       tools: (page || hasPageCalls(msgs) ? CLAUDE_TOOLS : POWER_TOOLS) as unknown as Anthropic.Beta.BetaToolUnion[],
       messages: msgs
@@ -464,6 +482,7 @@ async function agentClaude(apiKey: string, prompt: string, att: RegExpExecArray[
       final = await stream.finalMessage()
     } catch (e) {
       if (e instanceof Anthropic.APIUserAbortError) break
+      if (!dropBlock && isBindingError(e)) { dropBlock = true; n--; continue } // repair this chat once, then go on
       if (e instanceof Anthropic.AuthenticationError) throw new Error('Anthropic rejected the API key. Add it again in the AI panel.')
       if (e instanceof Anthropic.RateLimitError) throw new Error('Rate limited by Anthropic. Wait a moment and ask again.')
       if (e instanceof Anthropic.APIError) throw new Error(`Anthropic error ${e.status}: ${e.message}`)
@@ -472,7 +491,11 @@ async function agentClaude(apiKey: string, prompt: string, att: RegExpExecArray[
     if (final.stop_reason === 'refusal') { onDelta('\n\n_Claude declined to do this._'); return } // nothing of this turn is kept
     msgs.push({ role: 'assistant', content: final.content })
     const uses = final.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use')
-    if (final.stop_reason !== 'tool_use' || !uses.length) break
+    if (final.stop_reason !== 'tool_use' || !uses.length) {
+      const extra = takeNotes()
+      if (extra && !halt) { msgs.push({ role: 'user', content: extra }); onDelta('\n\n'); continue } // it finished, but the user added something
+      break
+    }
     const results: Anthropic.Beta.BetaToolResultBlockParam[] = []
     for (const u of uses) {
       let r: ToolResult
@@ -484,8 +507,8 @@ async function agentClaude(apiKey: string, prompt: string, att: RegExpExecArray[
         content: img ? [{ type: 'text', text: r.text }, { type: 'image', source: { type: 'base64', media_type: img[1] as 'image/jpeg', data: img[2] } }] : r.text
       })
     }
-    msgs.push({ role: 'user', content: results })
-    compactClaude(msgs)
+    const extra = takeNotes()
+    msgs.push({ role: 'user', content: extra ? [...results, { type: 'text', text: extra }] : results })
     if (halt) { msgs.push({ role: 'assistant', content: '(stopped by the user)' }); onDelta('\n\n_Stopped._'); break }
   }
   // The chat continues from here; a turn that ended on unanswered tool calls is closed off.
@@ -498,6 +521,10 @@ async function agentClaude(apiKey: string, prompt: string, att: RegExpExecArray[
 }
 
 async function agentGemini(key: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void, page: boolean) {
+  steerable = true
+  try { await agentGeminiLoop(key, prompt, att, onDelta, page) } finally { steerable = false }
+}
+async function agentGeminiLoop(key: string, prompt: string, att: RegExpExecArray[], onDelta: (t: string) => void, page: boolean) {
   if (!geminiModel) geminiModel = await pickGeminiModel(key)
   const parts: any[] = att.map((a) => ({ inline_data: { mime_type: a[1], data: a[2] } }))
   parts.push({ text: prompt })
@@ -527,7 +554,11 @@ async function agentGemini(key: string, prompt: string, att: RegExpExecArray[], 
     contents.push({ role: 'model', parts: reply.parts }) // kept whole: function calls carry thought signatures
     for (const p of reply.parts) if (p.text && !p.thought) onDelta(p.text)
     const calls = reply.parts.filter((p: any) => p.functionCall)
-    if (!calls.length) break
+    if (!calls.length) {
+      const extra = takeNotes()
+      if (extra && !halt) { contents.push({ role: 'user', parts: [{ text: extra }] }); onDelta('\n\n'); continue }
+      break
+    }
     const out: any[] = []
     for (const c of calls) {
       let res: ToolResult
@@ -537,6 +568,8 @@ async function agentGemini(key: string, prompt: string, att: RegExpExecArray[], 
       const img = res.image ? /^data:(image\/\w+);base64,(.*)$/.exec(res.image) : null
       if (img) out.push({ inline_data: { mime_type: img[1], data: img[2] } })
     }
+    const extra = takeNotes()
+    if (extra) out.push({ text: extra })
     contents.push({ role: 'user', parts: out })
     // shrink older page reads and screenshots
     const idx = contents.map((c, i) => (c.role === 'user' && c.parts.some((p: any) => p.functionResponse) ? i : -1)).filter((i) => i >= 0)

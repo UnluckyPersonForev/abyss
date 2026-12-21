@@ -63,9 +63,7 @@ export default function TabStrip({ state, renameSpace, onRenamed, holdOverlay, o
       {profile && (
         <button className={'profile-btn nodrag' + (profMenu ? ' open' : '')} title={'New tabs open as ' + profile.name + '. Click to change.'}
           onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setProfMenu((m) => (m ? null : r)) }}>
-          <Avatar identity={profile.id} state={state} size={20} />
-          <span className="profile-name">{profile.name}</span>
-          <Icon name="chevron" size={12} />
+          <Avatar identity={profile.id} state={state} size={22} />
         </button>
       )}
       {profMenu && profile && <AccountMenu state={state} anchor={profMenu} current={profile.id} pickDefault onClose={() => setProfMenu(null)} onManage={onManage} />}

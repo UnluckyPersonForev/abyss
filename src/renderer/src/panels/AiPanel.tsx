@@ -10,7 +10,7 @@ import { fromSpec, openThemeStudio, type ThemeSpec } from '../themes'
 type Doc = { title: string; url: string; text: string; kind?: 'page' | 'video transcript' | 'file'; how?: string; hasCaptions?: boolean }
 const errMsg = (e: any) => String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
-export interface AiMsg { role: 'user' | 'ai'; text: string; image?: string; images?: string[]; files?: string[]; page?: string; error?: boolean }
+export interface AiMsg { role: 'user' | 'ai'; text: string; image?: string; images?: string[]; files?: string[]; page?: string; error?: boolean; note?: boolean }
 type AiFile = { name: string; kind: 'image' | 'pdf' | 'text'; url: string; text?: string }
 
 const TEXT_EXT = /\.(txt|md|csv|tsv|json|xml|html?|css|js|jsx|ts|tsx|py|c|cpp|h|cs|java|go|rs|rb|php|sh|ps1|bat|ya?ml|toml|ini|log|sql)$/i
@@ -159,6 +159,18 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
   const [tool, setTool] = useState('')
 
   const send = async (text = q, extra?: { docs: Doc[]; label: string; video?: string }) => {
+    if (busy && !extra) {
+      // while it works, a message is an extra instruction for the task in progress
+      if (!text.trim()) return
+      const ok = await call<boolean>('aiNote', text.trim()).catch(() => false)
+      // the note goes in where the chat is now; an empty "typing" bubble moves below it
+      if (ok) {
+        sfx.click()
+        setMsgs((m) => [...m.filter((x, i) => !(i === m.length - 1 && x.role === 'ai' && !x.text)), { role: 'user', text: text.trim(), note: true }, { role: 'ai', text: '' }])
+        setQ('')
+      }
+      return
+    }
     if (busy || (!text.trim() && !attach?.image && !files.length && !extra)) return
     sfx.click()
     const image = extra ? undefined : attach?.image
@@ -310,7 +322,8 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
               </div>
             )}
             {msgs.map((m, i) => (
-              <div key={i} className={'ai-msg ' + m.role + (m.error ? ' error' : '')}>
+              <div key={i} className={'ai-msg ' + m.role + (m.error ? ' error' : '') + (m.note ? ' note' : '')}>
+                {m.note && <small className="ai-note-tag">Added while it was working</small>}
                 {m.image && <img src={m.image} alt="Screenshot sent to the AI" />}
                 {!!m.images?.length && <div className="ai-imgs">{m.images.map((u, j) => <img key={j} src={u} alt="Image sent to the AI" />)}</div>}
                 {m.page && <div className="ai-chips"><span><Icon name="globe" size={12} />{m.page}</span></div>}
@@ -405,13 +418,12 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
               ref={input}
               rows={1}
               value={q}
-              placeholder={attach?.image ? 'Ask about the screenshot…' : files.length ? 'Ask about the attached files…' : 'Ask or tell it what to do…'}
+              placeholder={busy ? 'Add to what it is doing…' : attach?.image ? 'Ask about the screenshot…' : files.length ? 'Ask about the attached files…' : 'Ask or tell it what to do…'}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
             />
-            {busy
-              ? <button className="icon-btn" title="Stop" onClick={() => call('aiStop')}><Icon name="stop" /></button>
-              : <button className="icon-btn send" title="Send (Enter)" onClick={() => send()}><Icon name="send" /></button>}
+            {busy && <button className="icon-btn" title="Stop" onClick={() => call('aiStop')}><Icon name="stop" /></button>}
+            <button className="icon-btn send" title={busy ? 'Add to what it is doing (Enter)' : 'Send (Enter)'} onClick={() => send()}><Icon name="send" /></button>
           </div>
           <div className="ai-foot">
             {st.provider === 'claude' && full
