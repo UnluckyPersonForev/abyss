@@ -405,7 +405,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
               ref={input}
               rows={1}
               value={q}
-              placeholder={attach?.image ? 'Ask about the screenshot…' : files.length ? 'Ask about the attached files…' : 'Ask anything, or tell it what to do…'}
+              placeholder={attach?.image ? 'Ask about the screenshot…' : files.length ? 'Ask about the attached files…' : 'Ask or tell it what to do…'}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
             />
