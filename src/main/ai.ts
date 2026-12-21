@@ -11,8 +11,10 @@ import { POWER_TOOLS, TOOLS, describe, runTool, type AgentHost, type ToolResult 
 import * as skills from './skills'
 
 export type Provider = 'claude' | 'gemini'
-interface Keys { provider: Provider; claude?: string; gemini?: string; claudeModel?: string }
-export interface AiState { provider: Provider; hasClaude: boolean; hasGemini: boolean; model: string; claudeModel: string; busy: boolean }
+interface Keys { provider: Provider; claude?: string; gemini?: string; claudeModel?: string; claudeEffort?: Effort }
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
+export interface AiState { provider: Provider; hasClaude: boolean; hasGemini: boolean; model: string; claudeModel: string; effort: Effort; busy: boolean }
 
 const CLAUDE_MODEL = 'claude-opus-5-5'
 export const CLAUDE_MODELS: Record<string, string> = {
@@ -21,13 +23,14 @@ export const CLAUDE_MODELS: Record<string, string> = {
   'claude-haiku-4-5-20251001': 'Claude Haiku 4.5'
 }
 const claudeModel = () => (CLAUDE_MODELS[keys().claudeModel ?? ''] ? keys().claudeModel! : CLAUDE_MODEL)
+const claudeEffort = (): Effort => (EFFORTS.includes(keys().claudeEffort as Effort) ? keys().claudeEffort! : 'medium')
 const SECRET = 'ai.key'
 
 // Theme JSON the AI writes: in chat as an abyss-theme code block (the panel shows Apply / Edit), or for the Theme Studio.
 const THEME_SCHEMA = `{"name": "short name", "tagline": "a few words", "light": false, "wallpaper": "ripple|aurora|grid|sun|calm|snow|pixel|chamber", "font": "Space Grotesk|Inter|IBM Plex Sans|Barlow|Chakra Petch|Press Start 2P|Segoe UI", "radius": 0-20,
  "colors": {"bg": "#rrggbb", "bg2": "#rrggbb", "panel": "#rrggbb", "panel2": "#rrggbb", "line": "#rrggbb", "text": "#rrggbb", "muted": "#rrggbb", "accent": "#rrggbb", "accent2": "#rrggbb", "ok": "#rrggbb", "warn": "#rrggbb", "bad": "#rrggbb"},
- "background": optional, one of {"svg": "<svg viewBox='0 0 1600 900' preserveAspectRatio='xMidYMid slice' ...>artwork</svg>"} | {"css": "one or more CSS gradients"} | {"image_url": "https://… a picture on the web"}, plus "dim": 0-80}`
-const THEME_RULES = `bg is the window background and bg2 a slightly different shade of it; panel and panel2 are cards and menus on top; line is borders; text must be easy to read on bg and panel, muted is quieter text; accent and accent2 are the highlight colours (buttons, glow, gradient). light true means a light theme (dark text on light background). background is the new-tab page's own picture instead of the pattern: draw it as SVG (landscape 1600x900, shapes, paths and gradients in the theme's colours, no text, no scripts, no links or external images), or give CSS gradients, or the address of a real picture you have seen (its direct image address). dim darkens it so the page stays readable (about 20-40 for busy pictures).`
+ "background": optional, one of {"svg": "<svg viewBox='0 0 1600 900' preserveAspectRatio='xMidYMid slice' ...>artwork</svg>"} | {"css": "one or more CSS gradients"} | {"image_url": "https://… a picture on the web"} | {"file": "bg-….jpg, a picture saved with image_edit"}, plus "dim": 0-80}`
+const THEME_RULES = `bg is the window background and bg2 a slightly different shade of it; panel and panel2 are cards and menus on top; line is borders; text must be easy to read on bg and panel, muted is quieter text; accent and accent2 are the highlight colours (buttons, glow, gradient). light true means a light theme (dark text on light background). background is the new-tab page's own picture instead of the pattern: draw it as SVG (landscape 1600x900, shapes, paths and gradients in the theme's colours, no text, no scripts, no links or external images), or give CSS gradients, or a picture: find one with image_search, look at it with image_view, and use its address or, better, crop it to 16:9 with image_edit and use the saved file. image_edit can also blur, darken, recolour or tint a picture to match the theme. dim darkens it so the page stays readable (about 20-40 for busy pictures).`
 const THEME_IN_CHAT = `
 The browser has themes. If the user asks you to make or change a browser theme, reply with one short sentence and then a code block whose language is abyss-theme, holding only this JSON: ${THEME_SCHEMA}
 ${THEME_RULES} The user gets Apply and Edit buttons under the block.`
@@ -70,15 +73,20 @@ export const aiState = (): AiState => ({
   hasClaude: !!keys().claude,
   hasGemini: !!keys().gemini,
   claudeModel: claudeModel(),
+  effort: claudeEffort(),
   model: keys().provider === 'claude' ? CLAUDE_MODELS[claudeModel()] : geminiModel ? prettyGemini(geminiModel) : 'Gemini (free)',
   busy
 })
 
 const prettyGemini = (m: string) => m.replace(/^models\//, '').replace(/-/g, ' ').replace(/\bgemini\b/i, 'Gemini')
 
+// Model and effort can change mid-chat: the history is kept, and Claude leaves out earlier thinking another model can't read.
 export function setClaudeModel(m: string): AiState {
   if (CLAUDE_MODELS[m]) saveKeys({ ...keys(), claudeModel: m })
-  reset()
+  return aiState()
+}
+export function setEffort(e: string): AiState {
+  if ((EFFORTS as string[]).includes(e)) saveKeys({ ...keys(), claudeEffort: e as Effort })
   return aiState()
 }
 
@@ -487,7 +495,7 @@ async function agentClaudeLoop(apiKey: string, prompt: string, att: RegExpExecAr
       max_tokens: 16000,
       betas: [...(claudeModel() === CLAUDE_MODEL ? ['server-side-fallback-2026-07-01'] : []), ...(dropBlock ? [BINDING_BETA] : [])],
       ...(claudeModel() === CLAUDE_MODEL ? { fallbacks: 'default' as const } : {}),
-      ...(claudeModel().includes('haiku') ? {} : { output_config: { effort: 'medium' as const } }),
+      ...(claudeModel().includes('haiku') ? {} : { output_config: { effort: claudeEffort() } }), // Haiku 4.5 has no effort setting
       ...(dropBlock && !claudeModel().includes('haiku') ? { thinking: { type: 'adaptive' as const, block_binding: { prefix_mismatch_behavior: 'drop_block' as const } } } : {}),
       system: systemFor(page),
       tools: (page || hasPageCalls(msgs) ? CLAUDE_TOOLS : POWER_TOOLS) as unknown as Anthropic.Beta.BetaToolUnion[],

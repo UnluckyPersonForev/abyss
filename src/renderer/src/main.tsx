@@ -12,6 +12,7 @@ import '@fontsource/press-start-2p/400.css'
 import '@fontsource/barlow/400.css'
 import '@fontsource/barlow/600.css'
 import './styles.css'
+import './imageOps'
 import App from './App'
 
 createRoot(document.getElementById('root')!).render(<App />)

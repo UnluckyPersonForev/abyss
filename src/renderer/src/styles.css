@@ -1041,3 +1041,9 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px co
 .studio-bg-row input:focus { border-color: var(--accent); }
 .studio-dim { display: flex; align-items: center; gap: 10px; }
 .studio-dim span { flex: none; width: 70px; color: var(--muted); }
+
+.ai-foot { flex-wrap: wrap; row-gap: 6px; }
+.ai-modelrow { flex: 1 1 100%; display: flex; gap: 6px; min-width: 0; }
+.ai-modelrow .ai-model { flex: 1; min-width: 0; height: 26px; padding: 0 6px; cursor: pointer; }
+.ai-model:hover { border-color: var(--accent); }
+.ai-panel.full .ai-modelrow { flex: 0 1 420px; }

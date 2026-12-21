@@ -15,6 +15,7 @@ import * as ai from './ai'
 import * as canvas from './canvas'
 import * as skills from './skills'
 import * as themeAssets from './themeAssets'
+import * as imageTools from './imageTools'
 import { runTool, type AgentHost } from './agent'
 import * as updater from './updater'
 import * as importer from './importer'
@@ -838,6 +839,20 @@ export class Browser {
         this.send('ai-theme', t)
         return 'Created and applied (the user can edit it in Settings > Theme).' + note
       } 'Created and applied (the user can edit it in Settings > Theme).'
+      case 'theme_background': {
+        const t = (this.settings.customThemes ?? []).find((x) => x.name.toLowerCase() === String(a.name ?? '').toLowerCase() || x.id === a.name)
+        if (!t) throw new Error('No theme of yours by that name (built-in themes keep their pattern; make your own with create_theme).')
+        const b = parsed() as { file?: string; image_url?: string; svg?: string; css?: string; dim?: number }
+        await ask(`Change the background of your theme "${t.name}"?`)
+        if (b.image_url && !b.file) b.file = await themeAssets.saveFromUrl(String(b.image_url), this.sessionFor(this.dockIdentity()))
+        const dim = Math.max(0, Math.min(80, Number(b.dim ?? 25) || 0))
+        const bg = b.file && /^bg-[a-z0-9]+\.(jpg|png|webp|gif|avif)$/.test(b.file) && themeAssets.read(b.file) ? { kind: 'image' as const, value: b.file, dim }
+          : /^<svg[\s>]/i.test(String(b.svg ?? '').trim()) ? { kind: 'svg' as const, value: String(b.svg).trim().slice(0, 400_000), dim }
+          : b.css && /gradient\(/i.test(b.css) && !/url\s*\(|;|[{}]/i.test(b.css) ? { kind: 'css' as const, value: String(b.css).slice(0, 4000), dim } : null
+        if (!bg) throw new Error('json needs one of: file (a saved picture), image_url, svg, or css gradients.')
+        this.api.setSettings({ customThemes: (this.settings.customThemes ?? []).map((x) => (x.id === t.id ? { ...x, bg } : x)), theme: t.id })
+        return `New background set on "${t.name}" and applied.`
+      }
       case 'delete_theme': {
         const t = (this.settings.customThemes ?? []).find((x) => x.name.toLowerCase() === String(a.name ?? '').toLowerCase() || x.id === a.name)
         if (!t) throw new Error('No theme of yours by that name. Built-in themes cannot be deleted.')
@@ -900,6 +915,23 @@ export class Browser {
       navigate: (id, url) => { find(id).navigate(this.resolveInput(url)); this.pushState() },
       canvas: () => this.canvasPage(),
       browser: (action, a) => this.browserAction(action, a, (q) => host.confirm(q)),
+      imageSearch: async (query, count, wide) => {
+        if (!query.trim()) throw new Error('Say what to search for.')
+        const found = await imageTools.search(query, this.sessionFor(this.defaultIdentity(this.activeSpace)), count, wide)
+        if (!found.length) return 'No pictures found. Try other words.'
+        return found.map((f) => `${f.n}. ${f.url}${f.width ? ` (${f.width}x${f.height})` : ''}${f.title ? ' — ' + f.title.slice(0, 80) : ''} [${f.source}]`).join('\n')
+      },
+      imageView: async (src) => {
+        const raw = await imageTools.load(src, this.sessionFor(this.dockIdentity()))
+        return (await imageTools.process(this.ui.webContents, raw, { width: 1024 })).url
+      },
+      imageEdit: async (src, ops) => {
+        const raw = await imageTools.load(src, this.sessionFor(this.dockIdentity()))
+        const out = await imageTools.process(this.ui.webContents, raw, ops as imageTools.Ops)
+        const file = themeAssets.saveDataUrl(out.url)
+        const preview = (await imageTools.process(this.ui.webContents, out.url, { width: 1024 })).url
+        return { file, preview, width: out.width, height: out.height }
+      },
       confirm: (question) => new Promise<boolean>((resolve) => {
         const id = this.confirmSeq++
         this.confirms.set(id, resolve)
@@ -1600,6 +1632,7 @@ export class Browser {
     },
     aiCapture: () => this.aiCapture(),
     aiSetModel: (m: string) => ai.setClaudeModel(String(m)),
+    aiSetEffort: (e: string) => ai.setEffort(String(e)),
     aiTheme: (description: string) => ai.makeTheme(String(description)),
     aiBackground: (description: string) => ai.makeBackground(String(description)),
     themeAsset: (name: string) => themeAssets.read(String(name)),

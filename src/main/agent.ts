@@ -19,6 +19,10 @@ export interface AgentHost {
   canvas(): Promise<WebContents>
   /** The browser's own features (settings, tabs, spaces, profiles, themes, VPN, history…); returns a short report. */
   browser(action: string, a: Record<string, any>): Promise<string>
+  /** Pictures: search the web, look at one, edit one into a saved picture. */
+  imageSearch(query: string, count: number, wide: boolean): Promise<string>
+  imageView(src: { url?: string; file?: string }): Promise<string> // data: URL, small
+  imageEdit(src: { url?: string; file?: string }, ops: Record<string, unknown>): Promise<{ file: string; preview: string; width: number; height: number }>
 }
 export interface ToolResult { text: string; image?: string; error?: boolean }
 
@@ -66,7 +70,7 @@ export const TOOLS: { name: string; description: string; input_schema: Record<st
 export const BROWSER_ACTIONS = [
   'state', 'settings', 'set_settings', 'open', 'google', 'activate_tab', 'close_tab', 'reopen_closed_tab', 'pin_tab', 'mute_tab', 'sleep_tab', 'duplicate_tab', 'move_tab_to_space', 'split_with', 'unsplit', 'zoom',
   'create_space', 'update_space', 'switch_space', 'delete_space', 'create_profile', 'update_profile', 'set_default_profile', 'delete_profile',
-  'themes', 'create_theme', 'delete_theme', 'bookmarks', 'bookmark_active_tab', 'history', 'search_visited_pages', 'clear_history', 'clear_downloads', 'clear_page_text',
+  'themes', 'create_theme', 'theme_background', 'delete_theme', 'bookmarks', 'bookmark_active_tab', 'history', 'search_visited_pages', 'clear_history', 'clear_downloads', 'clear_page_text',
   'vpn_status', 'vpn_servers', 'vpn_connect', 'vpn_disconnect', 'check_updates', 'extensions', 'open_game_hub'
 ]
 export const POWER_TOOLS: typeof TOOLS = [
@@ -78,7 +82,7 @@ open query=<address or words> (opens it in a new tab; on=false loads it in the t
 activate_tab|close_tab|pin_tab|mute_tab|sleep_tab|duplicate_tab tab_id · reopen_closed_tab · move_tab_to_space tab_id space_id · split_with tab_id (side by side with the active tab) · unsplit · zoom on=true (in) / false (out)
 create_space name color · update_space space_id name color profile_id · switch_space space_id · delete_space space_id
 create_profile name color · update_profile profile_id name color on (VPN for that profile) · set_default_profile profile_id (new tabs in the current Space open as it) · delete_profile profile_id
-themes · create_theme json=<theme JSON as described for abyss-theme blocks> (saves and applies it) · delete_theme name
+themes · create_theme json=<theme JSON as described for abyss-theme blocks> (saves and applies it) · theme_background name=<your theme's name> json=<background object: {"file"} | {"image_url"} | {"svg"} | {"css"}, plus "dim"> · delete_theme name
 bookmarks · bookmark_active_tab · history query · search_visited_pages query (full text of pages visited before) · clear_history · clear_downloads · clear_page_text
 vpn_status · vpn_servers · vpn_connect name (server id, optional) · vpn_disconnect · check_updates · extensions · open_game_hub
 Creating, deleting, clearing, VPN and security settings ask the user first. Passwords and API keys are not reachable.`,
@@ -97,6 +101,28 @@ Creating, deleting, clearing, VPN and security settings ask the user first. Pass
     name: 'skill_save',
     description: 'Save a skill: reusable instructions for a kind of task, so you can do it the same way later. Write it for a future you with no memory of this chat: when to use it, the steps, which tools and settings to use, and what the user prefers. Saving under an existing name replaces it.',
     input_schema: { type: 'object', properties: { name: { type: 'string', description: 'short-kebab-case' }, description: { type: 'string', description: 'One line: what it does and when to use it.' }, instructions: { type: 'string' } }, required: ['name', 'description', 'instructions'] }
+  },
+  {
+    name: 'image_search',
+    description: 'Find pictures on the web (Google Images; Bing or Openverse when Google is unavailable). Returns full-size picture addresses with sizes. wide=true (default) prefers landscape wallpaper-sized pictures. Look at the best ones with image_view before using them, and skip pictures with a watermark or text stamped on them.',
+    input_schema: { type: 'object', properties: { query: { type: 'string' }, count: { type: 'integer', description: '1-20, default 10' }, wide: { type: 'boolean' } }, required: ['query'] }
+  },
+  {
+    name: 'image_view',
+    description: 'Look at a picture: a web address from image_search, or a saved picture name (bg-….jpg) from image_edit.',
+    input_schema: { type: 'object', properties: { url: { type: 'string' }, file: { type: 'string' } } }
+  },
+  {
+    name: 'image_edit',
+    description: 'Edit a picture and save the result (returns its name, bg-….jpg, to use as a theme background with {"file": name}). Give url or file, then any of: crop ("16:9", "4:3", "1:1", or "x,y,w,h" as fractions 0-1 of the picture), width (long side px, max 3840), blur (px), brightness/contrast/saturate (percent, 100 = unchanged), hue (degrees), grayscale/sepia (percent), tint (#rrggbb) with tint_opacity (percent), vignette (0-100), flip ("h" or "v"). For a background: crop 16:9, width 2560.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string' }, file: { type: 'string' }, crop: { type: 'string' }, width: { type: 'integer' },
+        blur: { type: 'number' }, brightness: { type: 'number' }, contrast: { type: 'number' }, saturate: { type: 'number' }, hue: { type: 'number' },
+        grayscale: { type: 'number' }, sepia: { type: 'number' }, tint: { type: 'string' }, tint_opacity: { type: 'number' }, vignette: { type: 'number' }, flip: { type: 'string', enum: ['h', 'v'] }
+      }
+    }
   },
   { name: 'skill_read', description: 'Load the full instructions of a saved skill before doing that kind of task.', input_schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
   { name: 'skill_delete', description: 'Delete a saved skill (the user is asked first).', input_schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } }
@@ -122,6 +148,9 @@ export function describe(name: string, a: Record<string, any>): string {
       if (a.action === 'google') return `Searching Google for ${q(a.query)}`
       return `Browser: ${String(a.action ?? '').replace(/_/g, ' ')}${a.name ? ' ' + q(a.name) : a.query ? ' ' + q(a.query) : ''}`
     case 'skill_save': return `Saving skill ${q(a.name)}`
+    case 'image_search': return `Searching pictures for ${q(a.query)}`
+    case 'image_view': return `Looking at a picture`
+    case 'image_edit': return `Editing a picture${a.crop ? ' (crop ' + a.crop + ')' : ''}`
     case 'skill_read': return `Using skill ${q(a.name)}`
     case 'skill_delete': return `Deleting skill ${q(a.name)}`
     default: return name
@@ -236,6 +265,13 @@ export async function runTool(host: AgentHost, name: string, a: Record<string, a
       return { text: `Opened tab ${id}. Call read_page to see it.` }
     }
     if (name === 'browser') return { text: await host.browser(String(a.action), a) }
+    if (name === 'image_search') return { text: await host.imageSearch(String(a.query ?? ''), Number(a.count) || 10, a.wide !== false) }
+    if (name === 'image_view') return { text: 'Here is the picture.', image: await host.imageView({ url: a.url, file: a.file }) }
+    if (name === 'image_edit') {
+      const { url, file, ...ops } = a
+      const r = await host.imageEdit({ url, file }, ops)
+      return { text: `Saved as ${r.file} (${r.width}x${r.height}). Use it as a background with {"file": "${r.file}"}.`, image: r.preview }
+    }
     if (name === 'skill_save') {
       const exists = !!skills.get(String(a.name))
       if (!(await host.confirm(`${exists ? 'Update' : 'Save'} the skill "${skills.slug(a.name)}"? (${String(a.description ?? '').slice(0, 80)})`))) return { text: 'The user did not want this skill saved.', error: true }
