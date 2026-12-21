@@ -9,12 +9,13 @@ import { join } from 'path'
 import { readJson, readSecret, writeJson, writeSecret } from './store'
 import { POWER_TOOLS, TOOLS, describe, runTool, type AgentHost, type ToolResult } from './agent'
 import * as skills from './skills'
+import * as spend from './spend'
 
 export type Provider = 'claude' | 'gemini'
 interface Keys { provider: Provider; claude?: string; gemini?: string; claudeModel?: string; claudeEffort?: Effort }
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
-export interface AiState { provider: Provider; hasClaude: boolean; hasGemini: boolean; model: string; claudeModel: string; effort: Effort; busy: boolean }
+export interface AiState { provider: Provider; hasClaude: boolean; hasGemini: boolean; model: string; claudeModel: string; effort: Effort; chatCost: number; busy: boolean }
 
 const CLAUDE_MODEL = 'claude-opus-5-5'
 export const CLAUDE_MODELS: Record<string, string> = {
@@ -74,6 +75,7 @@ export const aiState = (): AiState => ({
   hasGemini: !!keys().gemini,
   claudeModel: claudeModel(),
   effort: claudeEffort(),
+  chatCost,
   model: keys().provider === 'claude' ? CLAUDE_MODELS[claudeModel()] : geminiModel ? prettyGemini(geminiModel) : 'Gemini (free)',
   busy
 })
@@ -131,7 +133,10 @@ export function reset(): void {
   geminiHistory = []
   chatId = ''
   dropBlock = false
+  chatCost = 0
 }
+let chatCost = 0 // USD this chat has cost on Claude
+export const spendSummary = () => ({ ...spend.summary(), chat: chatCost })
 
 // Claude's thinking blocks are signed against everything before them (system prompt, tools, earlier
 // messages), so the Claude history is append-only: nothing already sent is ever rewritten. A chat
@@ -144,7 +149,7 @@ const isBindingError = (e: unknown) => e instanceof Anthropic.BadRequestError &&
 // ---- saved chats: one JSON file per chat (display messages + the provider's own history) and a small index ----
 type ShownMsg = { role: 'user' | 'ai'; text: string; [k: string]: unknown }
 interface ChatMeta { id: string; title: string; updated: number; provider: Provider; text: string }
-interface ChatFile { id: string; title: string; created: number; updated: number; provider: Provider; model: string; msgs: ShownMsg[]; claude: unknown[]; gemini: unknown[]; dropBlock?: boolean }
+interface ChatFile { id: string; title: string; created: number; updated: number; provider: Provider; model: string; msgs: ShownMsg[]; claude: unknown[]; gemini: unknown[]; dropBlock?: boolean; cost?: number }
 const INDEX = 'ai-chats.json'
 const chatsDir = () => { const d = join(app.getPath('userData'), 'ai-chats'); mkdirSync(d, { recursive: true }); return d }
 const chatPath = (id: string) => join(chatsDir(), id.replace(/[^\w-]/g, '') + '.json')
@@ -159,7 +164,7 @@ export function saveChat(msgs: ShownMsg[]): string {
   const first = msgs.find((m) => m.role === 'user')?.text ?? 'Chat'
   const file: ChatFile = {
     id: chatId, title: prev?.title ?? first.replace(/\s+/g, ' ').slice(0, 80), created: prev?.created ?? now, updated: now,
-    provider: keys().provider, model: keys().provider === 'claude' ? claudeModel() : geminiModel, msgs, claude: claudeHistory, gemini: geminiHistory, dropBlock
+    provider: keys().provider, model: keys().provider === 'claude' ? claudeModel() : geminiModel, msgs, claude: claudeHistory, gemini: geminiHistory, dropBlock, cost: chatCost
   }
   writeFileSync(p, JSON.stringify(file))
   const index = readJson<ChatMeta[]>(INDEX, []).filter((c) => c.id !== chatId)
@@ -193,6 +198,7 @@ export function openChat(id: string): { msgs: ShownMsg[]; state: AiState; curren
       // sent back exactly as saved: the API itself leaves out thinking the current model can't read
       claudeHistory = f.claude as Anthropic.Beta.BetaMessageParam[]
       dropBlock = !!f.dropBlock
+      chatCost = f.cost ?? 0
     } else geminiHistory = f.gemini as typeof geminiHistory
   } else {
     for (let i = 0; i + 1 < f.msgs.length; i += 2) {
@@ -359,6 +365,7 @@ async function askClaude(apiKey: string, prompt: string, att: RegExpExecArray[],
   let final: Anthropic.Beta.BetaMessage
   try {
     final = await stream.finalMessage()
+      chatCost += spend.record(final.model ?? claudeModel(), final.usage)
   } catch (e) {
     if (e instanceof Anthropic.APIUserAbortError) return
     if (e instanceof Anthropic.AuthenticationError) throw new Error('Anthropic rejected the API key. Add it again in the AI panel.')
@@ -506,6 +513,7 @@ async function agentClaudeLoop(apiKey: string, prompt: string, att: RegExpExecAr
     let final: Anthropic.Beta.BetaMessage
     try {
       final = await stream.finalMessage()
+      chatCost += spend.record(final.model ?? claudeModel(), final.usage)
     } catch (e) {
       if (e instanceof Anthropic.APIUserAbortError) break
       if (!dropBlock && isBindingError(e)) { dropBlock = true; n--; continue } // repair this chat once, then go on

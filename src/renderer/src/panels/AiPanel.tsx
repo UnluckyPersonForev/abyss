@@ -51,7 +51,7 @@ async function toAiFile(f: File): Promise<AiFile> {
   throw new Error(`${f.name}: the AI reads images, PDFs and text files.`)
 }
 export interface AiAttach { image?: string; text?: string; page?: { title: string; url: string }; error?: string }
-interface AiState { provider: 'claude' | 'gemini'; hasClaude: boolean; hasGemini: boolean; model: string; claudeModel: string; effort: string; busy: boolean }
+interface AiState { provider: 'claude' | 'gemini'; hasClaude: boolean; hasGemini: boolean; model: string; claudeModel: string; effort: string; chatCost: number; busy: boolean }
 const MODELS = [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-4-5-20251001', 'Haiku 4.5']]
 const MODEL_HINT: Record<string, string> = { 'claude-opus-5-5': 'smartest', 'claude-sonnet-5-5': 'fast and smart', 'claude-haiku-4-5-20251001': 'fastest, cheapest' }
 const EFFORTS = [['low', 'Low effort'], ['medium', 'Medium effort'], ['high', 'High effort'], ['xhigh', 'Extra high effort'], ['max', 'Max effort']]
@@ -442,6 +442,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
                 )}
               </div>
             ) : <span className="muted small">{st.model}</span>}
+            {st.provider === 'claude' ? <Spend busy={busy} /> : <span className="muted small" title="Google's free tier: no charge, but a daily request limit">Free tier · no cost</span>}
             <button className="link small" onClick={newChat}>New chat</button>
             {onExpand && <button className="link small" title="Your saved chats, on the full AI page" onClick={onExpand}>Chats</button>}
             <button className="link small" onClick={() => call<AiState>('aiRemoveKey', st.provider).then(setSt)}>Remove key</button>
@@ -451,6 +452,34 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
     </div>
   )
   return full ? <div className="ai-full"><ChatList current={current} refresh={chatsKey} onOpen={openChat} onNew={newChat} busy={busy} />{body}</div> : body
+}
+
+type SpendInfo = { chat: number; today: number; month: number; all: number; byModel: Record<string, number>; resets: string; since: string }
+const usd = (v: number) => (v > 0 && v < 0.001 ? '<$0.001' : '$' + v.toFixed(v < 1 ? 3 : 2))
+const MODEL_NAME: Record<string, string> = { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-4-5-20251001': 'Haiku 4.5' }
+// What Claude has cost through Abyss: this chat and this month in the footer, more on click.
+function Spend({ busy }: { busy: boolean }) {
+  const [s, setS] = useState<SpendInfo | null>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => { if (!busy) call<SpendInfo>('aiSpend').then(setS) }, [busy])
+  if (!s) return null
+  const resets = new Date(s.resets).toLocaleDateString([], { month: 'short', day: 'numeric' })
+  return (
+    <span className="ai-spend">
+      <button className="link small" title="What Claude has cost through Abyss" onClick={() => setOpen((v) => !v)}>{usd(s.chat)} chat · {usd(s.month)} month</button>
+      {open && (
+        <div className="ai-spend-pop" onMouseLeave={() => setOpen(false)}>
+          <div><span>This chat</span><b>{usd(s.chat)}</b></div>
+          <div><span>Today</span><b>{usd(s.today)}</b></div>
+          <div><span>This month</span><b>{usd(s.month)}</b></div>
+          <div><span>Since {new Date(s.since + 'T00:00').toLocaleDateString([], { month: 'short', day: 'numeric' })}</span><b>{usd(s.all)}</b></div>
+          {Object.keys(s.byModel).length > 1 && Object.entries(s.byModel).map(([m, v]) => <div key={m} className="sub"><span>{MODEL_NAME[m] ?? m}</span><b>{usd(v)}</b></div>)}
+          <p className="muted small">Your monthly spending limit resets on <b>{resets}</b>. Prepaid credits don't reset; they last until used.</p>
+          <p className="muted small">Counts only what Abyss used. <button className="link small" onClick={() => call('newTab', 'https://platform.claude.com/settings/billing')}>See your balance</button></p>
+        </div>
+      )}
+    </span>
+  )
 }
 
 type ChatRow = { id: string; title: string; updated: number; provider: string; hit?: string }

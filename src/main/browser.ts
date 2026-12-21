@@ -1633,6 +1633,7 @@ export class Browser {
     aiCapture: () => this.aiCapture(),
     aiSetModel: (m: string) => ai.setClaudeModel(String(m)),
     aiSetEffort: (e: string) => ai.setEffort(String(e)),
+    aiSpend: () => ai.spendSummary(),
     aiTheme: (description: string) => ai.makeTheme(String(description)),
     aiBackground: (description: string) => ai.makeBackground(String(description)),
     themeAsset: (name: string) => themeAssets.read(String(name)),
