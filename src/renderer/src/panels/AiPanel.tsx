@@ -61,8 +61,6 @@ const gKind = (url: string) => /docs\.google\.com\/(document|presentation|spread
 const gLabel = (url: string) => ({ presentation: 'slides', document: 'doc', spreadsheets: 'sheet' } as Record<string, string>)[gKind(url) ?? ''] ?? 'file'
 
 const PAGE_KEY = 'abyss.ai.usePage'
-const AGENT_KEY = 'abyss.ai.agent'
-const loadAgent = () => { try { return localStorage.getItem(AGENT_KEY) === '1' } catch { return false } }
 const loadUsePage = () => { try { return localStorage.getItem(PAGE_KEY) !== '0' } catch { return true } }
 
 export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpand, gTabs = [], pageTab, confirm, onConfirm, canvasTab }: {
@@ -83,9 +81,6 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
   const [chatsKey, setChatsKey] = useState(0) // bumps the chat list after a save
   const [current, setCurrent] = useState('')
   const dirty = useRef(false)
-  // Agent mode: the AI may click and type in the tabs; risky clicks come back here as questions.
-  const [agent, setAgent] = useState(loadAgent)
-  const toggleAgent = () => { const v = !agent; setAgent(v); try { localStorage.setItem(AGENT_KEY, v ? '1' : '0') } catch { /* private window */ } }
 
   const [st, setSt] = useState<AiState | null>(null)
   const [q, setQ] = useState('')
@@ -171,7 +166,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
     const att = sent.filter((f) => f.kind !== 'text').map((f) => f.url)
     const fileDocs: Doc[] = sent.filter((f) => f.kind === 'text').map((f) => ({ title: f.name, url: 'file:' + f.name, text: f.text ?? '', kind: 'file' }))
     if (!text.trim() && !image && sent.length) text = 'Look at what I attached and tell me what matters in it.'
-    const withPage = !full && !extra && !image && !agent && usePage && !!pageTab && pageTab.url !== sentPage.current
+    const withPage = !full && !extra && !image && usePage && !!pageTab && pageTab.url !== sentPage.current
     setMsgs((m) => [...m, {
       role: 'user', text: extra?.label ?? (text.trim() || 'What is on this screen?'), image, page: withPage ? pageTab!.title : undefined,
       images: sent.filter((f) => f.kind === 'image').map((f) => f.url),
@@ -192,7 +187,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
           sentPage.current = pageTab!.url
         } catch { /* answer without the page */ }
       }
-      await call('aiAsk', { text, image, att, page: extra ? undefined : attach?.page, docs: [...(extra?.docs ?? []), ...fileDocs], video: extra?.video, agent: agent && !extra })
+      await call('aiAsk', { text, image, att, page: extra ? undefined : attach?.page, docs: [...(extra?.docs ?? []), ...fileDocs], video: extra?.video })
       if (!extra) setAttach(null)
     } catch (e: any) {
       const msg = String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
@@ -393,12 +388,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
               </div>
             </div>
           )}
-          <button className={'ai-pagechip ai-agentchip' + (agent ? ' on' : '')} onClick={toggleAgent}
-            title={agent ? 'The AI can click and type in your tabs. Click to turn off.' : 'Let the AI click, type and fill in forms in your tabs'}>
-            <Icon name="zap" size={12} />
-            <span>{agent ? 'Agent on: the AI can click and type in your tabs' : 'Agent off'}</span>
-          </button>
-          {!full && pageTab && !attach?.image && !agent && (
+          {!full && pageTab && !attach?.image && (
             <button className={'ai-pagechip' + (usePage ? ' on' : '')} onClick={toggleUsePage}
               title={usePage ? 'Your question includes this page (click to stop)' : 'Click to include this page with your question'}>
               <Icon name={usePage ? 'check' : 'globe'} size={12} />
@@ -415,7 +405,7 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
               ref={input}
               rows={1}
               value={q}
-              placeholder={agent ? 'Tell the AI what to do in your tabs…' : attach?.image ? 'Ask about the screenshot…' : files.length ? 'Ask about the attached files…' : 'Ask anything…'}
+              placeholder={attach?.image ? 'Ask about the screenshot…' : files.length ? 'Ask about the attached files…' : 'Ask anything, or tell it what to do…'}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
             />

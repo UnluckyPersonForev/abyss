@@ -746,6 +746,8 @@ export class Browser {
       }
       case 'set_settings': {
         const p = parsed()
+        const sensitive = (['adblock', 'offerPasswords', 'rememberPageText'] as const).filter((k) => typeof p[k] === 'boolean' && p[k] !== this.settings[k])
+        if (sensitive.length) await ask(`Change ${sensitive.map((k) => ({ adblock: 'ad blocking', offerPasswords: 'saving passwords', rememberPageText: 'remembering page text' })[k] + (p[k] ? ' → on' : ' → off')).join(', ')}?`)
         const ok: Partial<Settings> = {}
         const bools = ['sounds', 'adblock', 'rememberPageText', 'offerPasswords', 'appRail', 'aiSelectMenu'] as const
         for (const k of bools) if (typeof p[k] === 'boolean') (ok as any)[k] = p[k]
@@ -794,7 +796,7 @@ export class Browser {
       case 'split_with': tab(); this.api.splitWith(Number(a.tab_id)); return 'Split view on.'
       case 'unsplit': this.api.unsplit(); return 'Split view off.'
       case 'zoom': this.api.zoom(a.on === false ? -1 : 1); return 'Zoomed.'
-      case 'create_space': { const s = this.api.addSpace(String(a.name || 'Space'), String(a.color || '#22d3ee')); return 'Created Space ' + j({ id: s.id, name: s.name }) }
+      case 'create_space': { await ask(`Create a Space called "${a.name || 'Space'}"?`); const s = this.api.addSpace(String(a.name || 'Space'), String(a.color || '#22d3ee')); return 'Created Space ' + j({ id: s.id, name: s.name }) }
       case 'update_space': {
         const s = space()
         const p: Partial<Space> = {}
@@ -806,13 +808,13 @@ export class Browser {
       }
       case 'switch_space': this.api.switchSpace(space().id); return 'Switched.'
       case 'delete_space': { const s = space(); await ask(`Delete the Space "${s.name}" and close its tabs?`); this.api.removeSpace(s.id); return 'Deleted.' }
-      case 'create_profile': { const p = this.api.addAccount(String(a.name || 'Profile'), /^#[0-9a-f]{6}$/i.test(a.color ?? '') ? a.color : undefined); return 'Created profile ' + j({ id: p.id, name: p.name }) }
+      case 'create_profile': { await ask(`Create a profile called "${a.name || 'Profile'}"?`); const p = this.api.addAccount(String(a.name || 'Profile'), /^#[0-9a-f]{6}$/i.test(a.color ?? '') ? a.color : undefined); return 'Created profile ' + j({ id: p.id, name: p.name }) }
       case 'update_profile': {
         const p = profile()
         const patch: Record<string, unknown> = {}
         if (a.name) patch.name = String(a.name).slice(0, 40)
         if (/^#[0-9a-f]{6}$/i.test(a.color ?? '')) patch.color = a.color
-        if (typeof a.on === 'boolean') patch.vpn = a.on
+        if (typeof a.on === 'boolean' && a.on !== p.vpn) { await ask(`Turn the VPN ${a.on ? 'on' : 'off'} for the profile "${p.name}"?`); patch.vpn = a.on }
         await this.api.updateAccount(p.id, patch)
         return 'Updated.'
       }
@@ -824,7 +826,7 @@ export class Browser {
         return 'Deleted.'
       }
       case 'themes': return j({ current: this.settings.theme, built_in: ['abyss', 'ion', 'cartridge', 'aurora', 'synthwave', 'pixel (8-Bit)', 'chamber (Test Chamber)', 'frost'], yours: (this.settings.customThemes ?? []).map((t) => ({ id: t.id, name: t.name })) })
-      case 'create_theme': this.send('ai-theme', parsed()); return 'Created and applied (the user can edit it in Settings > Theme).'
+      case 'create_theme': { const t = parsed(); await ask(`Add and apply the theme "${String(t?.name ?? 'new theme').slice(0, 40)}"?`); this.send('ai-theme', t) } return 'Created and applied (the user can edit it in Settings > Theme).'
       case 'delete_theme': {
         const t = (this.settings.customThemes ?? []).find((x) => x.name.toLowerCase() === String(a.name ?? '').toLowerCase() || x.id === a.name)
         if (!t) throw new Error('No theme of yours by that name. Built-in themes cannot be deleted.')
@@ -844,8 +846,8 @@ export class Browser {
       case 'clear_page_text': await ask('Forget the remembered text of every page you visited (Search everything)?'); store.clearPages(); return 'Cleared.'
       case 'vpn_status': return j(vpn.vpnState())
       case 'vpn_servers': return j((await vpn.servers()).slice(0, 80))
-      case 'vpn_connect': return j(await vpn.connect(a.name ? String(a.name) : undefined))
-      case 'vpn_disconnect': return j(await vpn.disconnect())
+      case 'vpn_connect': await ask('Turn the VPN on?'); return j(await vpn.connect(a.name ? String(a.name) : undefined))
+      case 'vpn_disconnect': await ask('Turn the VPN off?'); return j(await vpn.disconnect())
       case 'check_updates': return j(updater.check())
       case 'extensions': return j(ext.list())
       case 'open_game_hub': this.api.openGameHub(); return 'Opened.'

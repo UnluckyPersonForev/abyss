@@ -81,7 +81,7 @@ create_profile name color · update_profile profile_id name color on (VPN for th
 themes · create_theme json=<theme JSON as described for abyss-theme blocks> (saves and applies it) · delete_theme name
 bookmarks · bookmark_active_tab · history query · search_visited_pages query (full text of pages visited before) · clear_history · clear_downloads · clear_page_text
 vpn_status · vpn_servers · vpn_connect name (server id, optional) · vpn_disconnect · check_updates · extensions · open_game_hub
-Deleting and clearing ask the user first. Passwords and API keys are not reachable.`,
+Creating, deleting, clearing, VPN and security settings ask the user first. Passwords and API keys are not reachable.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -176,10 +176,18 @@ const LOCATE = (n: number) => `(() => {
   const x = r.left + r.width / 2, y = r.top + r.height / 2
   const hit = document.elementFromPoint(x, y)
   const label = (e.getAttribute('aria-label') || e.innerText || e.value || e.title || '').replace(/\\s+/g, ' ').trim().slice(0, 80)
-  return { x, y, ok: !!hit && (hit === e || e.contains(hit) || hit.contains(e)), label, tag: e.tagName.toLowerCase(), type: e.type || '', inForm: !!e.closest('form') }
+  const f = e.closest('form')
+  const field = ((e.labels && e.labels[0] && e.labels[0].innerText) || '') + ' ' + (e.getAttribute('aria-label') || '') + ' ' + (e.name || '') + ' ' + (e.id || '') + ' ' + (e.placeholder || '')
+  const search = e.type === 'search' || !!e.closest('[role=search]') || /^(q|query|search|s|search_query|keywords?)$/i.test(e.name || '') || (f && /search/i.test((f.getAttribute('role') || '') + ' ' + (f.action || '') + ' ' + (f.id || '')))
+  return { x, y, ok: !!hit && (hit === e || e.contains(hit) || hit.contains(e)), label, tag: e.tagName.toLowerCase(), type: e.type || '', inForm: !!f, search: !!search, ac: e.getAttribute('autocomplete') || '', field: field.replace(/\\s+/g, ' ').trim().slice(0, 120) }
 })()`
 
-const RISKY = /\b(buy|pay|payment|purchase|order|checkout|check out|subscribe|donate|send|submit|post|publish|reply all|delete|remove|erase|transfer|withdraw|confirm|accept|agree|sign out|log ?out|unsubscribe|book now|reserve)\b/i
+// Permission rules. Buying and paying are never done by the AI; major actions wait for the user's Allow.
+const BUY = /\b(buy|pay|pay now|payment|purchase|checkout|check out|place (your )?order|order now|complete (your )?(order|purchase)|proceed to (payment|checkout)|donate|confirm (and |& )?pay)\b/i
+const MONEY_PAGE = /\/(checkout|payment|payments|billing|cart|basket|bag)(\/|\?|$)/i
+const CARD_FIELD = (ac: string, field: string) => /^cc-/.test(ac) || /card ?number|cardnumber|\bcvv\b|\bcvc\b|security code|expir|\biban\b|routing|account number/i.test(field)
+const MAJOR = /\b(add|create|new|upload|attach|share|invite|follow|join|subscribe|send|submit|post|publish|reply( all)?|comment|delete|remove|erase|trash|archive|transfer|withdraw|confirm|accept|agree|allow|sign ?out|log ?out|sign ?up|register|unsubscribe|book|reserve|apply|save changes|turn in|hand in)\b/i
+const BLOCKED = 'Buying and paying are not something the AI may do. Stop here and tell the user to do this step themselves.'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 async function settle(wc: WebContents) {
@@ -189,7 +197,7 @@ async function settle(wc: WebContents) {
 }
 
 async function locate(wc: WebContents, n: number) {
-  const at = await wc.executeJavaScript(LOCATE(Number(n)), true) as { x: number; y: number; ok: boolean; label: string; tag: string; type: string; inForm: boolean } | null
+  const at = await wc.executeJavaScript(LOCATE(Number(n)), true) as { x: number; y: number; ok: boolean; label: string; tag: string; type: string; inForm: boolean; search: boolean; ac: string; field: string } | null
   if (!at) throw new Error(`Element ${n} is not on the page any more. Call read_page again.`)
   await sleep(150) // let scrollIntoView finish
   return at
@@ -228,7 +236,10 @@ export async function runTool(host: AgentHost, name: string, a: Record<string, a
       return { text: `Opened tab ${id}. Call read_page to see it.` }
     }
     if (name === 'browser') return { text: await host.browser(String(a.action), a) }
-    if (name === 'skill_save') { const s = skills.save(a.name, a.description, a.instructions); return { text: `Saved skill "${s.name}". The user can run it later with /${s.name}.` } }
+    if (name === 'skill_save') {
+      const exists = !!skills.get(String(a.name))
+      if (!(await host.confirm(`${exists ? 'Update' : 'Save'} the skill "${skills.slug(a.name)}"? (${String(a.description ?? '').slice(0, 80)})`))) return { text: 'The user did not want this skill saved.', error: true }
+      const s = skills.save(a.name, a.description, a.instructions); return { text: `Saved skill "${s.name}". The user can run it later with /${s.name}.` } }
     if (name === 'skill_read') {
       const s = skills.get(String(a.name))
       return s ? { text: `Skill ${s.name} — ${s.description}
@@ -260,7 +271,8 @@ ${skills.index()}`, error: true }
       }
       case 'click': {
         const at = await locate(wc, a.element)
-        const risky = RISKY.test(at.label) || (at.type === 'submit' && at.inForm)
+        if (BUY.test(at.label)) return { text: BLOCKED, error: true }
+        const risky = MAJOR.test(at.label) || (at.type === 'submit' && at.inForm && !at.search) || MONEY_PAGE.test(wc.getURL())
         if (risky && !(await host.confirm(`Click "${at.label || at.tag}"?`))) return { text: 'The user did not allow this click. Ask them what to do instead.', error: true }
         if (at.ok) await mouseClick(wc, at.x, at.y)
         else await wc.executeJavaScript(`document.querySelector('[data-abyss-ai="${Number(a.element)}"]')?.click()`, true) // covered by something: click it directly
@@ -269,6 +281,10 @@ ${skills.index()}`, error: true }
       }
       case 'type': {
         const at = await locate(wc, a.element)
+        if (CARD_FIELD(at.ac, at.field)) return { text: 'Card and bank details are typed by the user only. ' + BLOCKED, error: true }
+        if (a.submit && at.inForm && !at.search && !(await host.confirm(`Type into "${at.label || at.field || at.tag}" and send the form?`))) {
+          return { text: 'The user did not allow sending this form. Type without submit, or ask them.', error: true }
+        }
         if (at.ok) await mouseClick(wc, at.x, at.y)
         await wc.executeJavaScript(`(() => {
           const e = document.querySelector('[data-abyss-ai="${Number(a.element)}"]')
@@ -301,6 +317,11 @@ ${skills.index()}`, error: true }
         return { text: `Chose "${a.option}".` }
       }
       case 'press_key': {
+        // Enter in a form field (not a search box) sends the form: that needs the user's Allow
+        if (/^(enter|return)$/i.test(String(a.key).trim())) {
+          const f = await wc.executeJavaScript(`(() => { const e = document.activeElement; if (!e || !e.closest) return null; const f = e.closest('form'); if (!f || e.tagName === 'TEXTAREA') return null; const s = e.type === 'search' || !!e.closest('[role=search]') || /^(q|query|search|s|search_query|keywords?)$/i.test(e.name || ''); return s ? null : (e.getAttribute('aria-label') || e.name || 'this form') })()`, true).catch(() => null)
+          if (f && !(await host.confirm(`Press Enter to send "${f}"?`))) return { text: 'The user did not allow sending the form. Ask them what to do instead.', error: true }
+        }
         pressKey(wc, String(a.key))
         await settle(wc)
         return { text: `Pressed ${a.key}.` }
