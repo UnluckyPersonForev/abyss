@@ -4,6 +4,7 @@ import { ReactNode, useEffect, useRef, useState } from 'react'
 import { call, on } from '../api'
 import { sfx } from '../sounds'
 import { Icon } from '../components/Icon'
+import Dropdown from '../components/Dropdown'
 import { readActiveTab } from '../readAloud'
 import { fromSpec, openThemeStudio, resolveSpecBg, type ThemeSpec } from '../themes'
 
@@ -54,7 +55,7 @@ export interface AiAttach { image?: string; text?: string; page?: { title: strin
 interface AiState { provider: 'claude' | 'gemini'; hasClaude: boolean; hasGemini: boolean; model: string; claudeModel: string; effort: string; chatCost: number; busy: boolean }
 const MODELS = [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-4-5-20251001', 'Haiku 4.5']]
 const MODEL_HINT: Record<string, string> = { 'claude-opus-5-5': 'smartest', 'claude-sonnet-5-5': 'fast and smart', 'claude-haiku-4-5-20251001': 'fastest, cheapest' }
-const EFFORTS = [['low', 'Low effort'], ['medium', 'Medium effort'], ['high', 'High effort'], ['xhigh', 'Extra high effort'], ['max', 'Max effort']]
+const EFFORTS = [['low', 'Low effort', 'quick answers, cheapest'], ['medium', 'Medium effort', 'good for most things'], ['high', 'High effort', 'thinks longer on hard tasks'], ['xhigh', 'Extra high effort', 'hardest problems'], ['max', 'Max effort', 'thinks as long as it needs, costs most']]
 
 const QUICK = ['Explain this', 'Summarize this page', 'Translate to English', 'Solve / answer this', 'What should I click?']
 
@@ -430,15 +431,12 @@ export default function AiPanel({ msgs, setMsgs, attach, setAttach, full, onExpa
           <div className="ai-foot">
             {st.provider === 'claude' ? (
               <div className="ai-modelrow">
-                <select className="ai-model" value={st.claudeModel} title={'Claude model: ' + (MODEL_HINT[st.claudeModel] ?? '')}
-                  onChange={(e) => call<AiState>('aiSetModel', e.target.value).then(setSt)}>
-                  {MODELS.map(([id, label]) => <option key={id} value={id}>{label} · {MODEL_HINT[id]}</option>)}
-                </select>
+                <Dropdown value={st.claudeModel} title="Claude model" onChange={(v) => call<AiState>('aiSetModel', v).then(setSt)}
+                  choices={MODELS.map(([id, label]) => ({ value: id, label, hint: MODEL_HINT[id] }))} />
                 {!st.claudeModel.includes('haiku') && (
-                  <select className="ai-model" value={st.effort} title="How hard Claude thinks: higher is smarter on hard tasks but slower and costs more"
-                    onChange={(e) => call<AiState>('aiSetEffort', e.target.value).then(setSt)}>
-                    {EFFORTS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-                  </select>
+                  <Dropdown value={st.effort} title="How hard Claude thinks: higher is smarter on hard tasks but slower and costs more"
+                    onChange={(v) => call<AiState>('aiSetEffort', v).then(setSt)}
+                    choices={EFFORTS.map(([id, label, hint]) => ({ value: id, label, hint }))} />
                 )}
               </div>
             ) : <span className="muted small">{st.model}</span>}
