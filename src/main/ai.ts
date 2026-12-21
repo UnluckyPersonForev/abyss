@@ -25,8 +25,9 @@ const SECRET = 'ai.key'
 
 // Theme JSON the AI writes: in chat as an abyss-theme code block (the panel shows Apply / Edit), or for the Theme Studio.
 const THEME_SCHEMA = `{"name": "short name", "tagline": "a few words", "light": false, "wallpaper": "ripple|aurora|grid|sun|calm|snow|pixel|chamber", "font": "Space Grotesk|Inter|IBM Plex Sans|Barlow|Chakra Petch|Press Start 2P|Segoe UI", "radius": 0-20,
- "colors": {"bg": "#rrggbb", "bg2": "#rrggbb", "panel": "#rrggbb", "panel2": "#rrggbb", "line": "#rrggbb", "text": "#rrggbb", "muted": "#rrggbb", "accent": "#rrggbb", "accent2": "#rrggbb", "ok": "#rrggbb", "warn": "#rrggbb", "bad": "#rrggbb"}}`
-const THEME_RULES = `bg is the window background and bg2 a slightly different shade of it; panel and panel2 are cards and menus on top; line is borders; text must be easy to read on bg and panel, muted is quieter text; accent and accent2 are the highlight colours (buttons, glow, gradient). light true means a light theme (dark text on light background).`
+ "colors": {"bg": "#rrggbb", "bg2": "#rrggbb", "panel": "#rrggbb", "panel2": "#rrggbb", "line": "#rrggbb", "text": "#rrggbb", "muted": "#rrggbb", "accent": "#rrggbb", "accent2": "#rrggbb", "ok": "#rrggbb", "warn": "#rrggbb", "bad": "#rrggbb"},
+ "background": optional, one of {"svg": "<svg viewBox='0 0 1600 900' preserveAspectRatio='xMidYMid slice' ...>artwork</svg>"} | {"css": "one or more CSS gradients"} | {"image_url": "https://… a picture on the web"}, plus "dim": 0-80}`
+const THEME_RULES = `bg is the window background and bg2 a slightly different shade of it; panel and panel2 are cards and menus on top; line is borders; text must be easy to read on bg and panel, muted is quieter text; accent and accent2 are the highlight colours (buttons, glow, gradient). light true means a light theme (dark text on light background). background is the new-tab page's own picture instead of the pattern: draw it as SVG (landscape 1600x900, shapes, paths and gradients in the theme's colours, no text, no scripts, no links or external images), or give CSS gradients, or the address of a real picture you have seen (its direct image address). dim darkens it so the page stays readable (about 20-40 for busy pictures).`
 const THEME_IN_CHAT = `
 The browser has themes. If the user asks you to make or change a browser theme, reply with one short sentence and then a code block whose language is abyss-theme, holding only this JSON: ${THEME_SCHEMA}
 ${THEME_RULES} The user gets Apply and Edit buttons under the block.`
@@ -226,6 +227,23 @@ export async function quick(reqId: string, action: string, text: string, page: {
   }
 }
 export const quickStop = (reqId: string) => quickAborts.get(reqId)?.()
+
+/** A new-tab background drawn by the AI as SVG artwork. */
+export async function makeBackground(description: string): Promise<string> {
+  const key = keys()[keys().provider]
+  if (!key) throw new Error('Add an API key in the AI panel first.')
+  const run: Run = {
+    system: 'You draw full-screen backgrounds for the Abyss web browser as SVG. Reply with only the SVG element, nothing else: viewBox 0 0 1600 900, preserveAspectRatio xMidYMid slice, shapes, paths and gradients only - no text, no scripts, no links, no external images. Make it look finished and beautiful, with depth, and calm enough that page tiles can sit on top.',
+    oneShot: true, setAbort: () => {}
+  }
+  let out = ''
+  const prompt = `Background: ${description.slice(0, 2000)}`
+  if (keys().provider === 'claude') await askClaude(key, prompt, [], (t) => { out += t }, run)
+  else await askGemini(key, prompt, [], (t) => { out += t }, undefined, run)
+  const svg = /<svg[\s\S]*<\/svg>/i.exec(out)?.[0]
+  if (!svg) throw new Error("The AI didn't draw a background. Try describing it differently.")
+  return svg
+}
 
 /** A theme from a description, as the JSON spec the Theme Studio understands. */
 export async function makeTheme(description: string): Promise<unknown> {

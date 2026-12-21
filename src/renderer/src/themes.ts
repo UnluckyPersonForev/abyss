@@ -1,4 +1,5 @@
 // Theme = a set of design tokens. The UI only reads CSS variables, so a theme is pure data.
+import { call } from './api'
 export interface Theme {
   id: string
   name: string
@@ -6,7 +7,9 @@ export interface Theme {
   light?: boolean
   vars: Record<string, string>
   wallpaper: 'ripple' | 'aurora' | 'grid' | 'sun' | 'calm' | 'snow' | 'pixel' | 'chamber'
+  bg?: ThemeBg // its own background instead of the pattern (custom themes)
 }
+export interface ThemeBg { kind: 'image' | 'svg' | 'css'; value: string; dim?: number }
 
 const base = (v: Record<string, string>) => v
 
@@ -248,6 +251,8 @@ export interface ThemeSpec {
   font?: string
   radius?: number
   colors: { bg: string; bg2: string; panel: string; panel2: string; line: string; text: string; muted: string; accent: string; accent2: string; ok?: string; warn?: string; bad?: string }
+  /** Own background: file (a stored picture), image_url (downloaded and stored first), svg artwork, or css gradients. */
+  background?: { file?: string; image_url?: string; svg?: string; css?: string; dim?: number }
 }
 export const COLOR_FIELDS: [keyof ThemeSpec['colors'], string][] = [
   ['bg', 'Background'], ['bg2', 'Background 2'], ['panel', 'Panels'], ['panel2', 'Panels 2'], ['line', 'Lines'],
@@ -267,6 +272,30 @@ const hex = (v: unknown, fallback: string) => {
 }
 const rgba = (h: string, a: number) => `rgba(${parseInt(h.slice(1, 3), 16)}, ${parseInt(h.slice(3, 5), 16)}, ${parseInt(h.slice(5, 7), 16)}, ${a})`
 
+/** The spec's background as a safe ThemeBg: SVG is shown as an <img>, so its scripts never run; CSS may only hold gradients. */
+export function bgFromSpec(b: ThemeSpec['background']): ThemeBg | undefined {
+  if (!b) return undefined
+  const dim = Math.max(0, Math.min(80, Math.round(Number(b.dim ?? 25)) || 0))
+  if (b.file && /^bg-[a-z0-9]+\.(jpg|png|webp|gif|avif)$/.test(b.file)) return { kind: 'image', value: b.file, dim }
+  const svg = String(b.svg ?? '').trim()
+  if (/^<svg[\s>]/i.test(svg) && svg.length < 400_000) return { kind: 'svg', value: svg, dim }
+  const css = String(b.css ?? '').trim()
+  if (css && css.length < 4000 && !/url\s*\(|expression|;|[{}]/i.test(css) && /gradient\(/i.test(css)) return { kind: 'css', value: css, dim }
+  return undefined
+}
+
+/** Downloads a background picture the AI named by address, so the theme keeps working offline. */
+export async function resolveSpecBg(spec: ThemeSpec): Promise<ThemeSpec> {
+  const b = spec.background
+  if (!b?.image_url || b.file) return spec
+  try {
+    const file = await call<string>('themeAssetFromUrl', b.image_url)
+    return { ...spec, background: { ...b, file, image_url: undefined } }
+  } catch {
+    return { ...spec, background: b.svg || b.css ? { ...b, image_url: undefined } : undefined } // fall back to its colours
+  }
+}
+
 /** Builds a full, safe theme from a spec: bad colours fall back, glow and gradient are derived. */
 export function fromSpec(spec: Partial<ThemeSpec>, id = 'custom-' + Date.now().toString(36)): Theme {
   const light = !!spec.light
@@ -281,6 +310,7 @@ export function fromSpec(spec: Partial<ThemeSpec>, id = 'custom-' + Date.now().t
     tagline: String(spec.tagline || 'Made by you').slice(0, 60),
     light,
     wallpaper: (WALLPAPERS.find((w) => w.id === spec.wallpaper)?.id ?? (light ? 'snow' : 'ripple')) as Theme['wallpaper'],
+    bg: bgFromSpec(spec.background),
     vars: {
       '--bg': hex(c.bg, base['--bg']),
       '--bg-2': hex(c.bg2, base['--bg-2']),
@@ -309,6 +339,7 @@ export function toSpec(t: Theme): ThemeSpec {
     name: t.name, tagline: t.tagline, light: !!t.light, wallpaper: t.wallpaper,
     font: (FONTS.find((f) => f.css.split(',')[0] === v['--font']?.split(',')[0]) ?? FONTS[0]).id,
     radius: parseInt(v['--radius'] ?? '10', 10),
+    background: t.bg ? { [t.bg.kind === 'image' ? 'file' : t.bg.kind]: t.bg.value, dim: t.bg.dim } : undefined,
     colors: {
       bg: v['--bg'], bg2: v['--bg-2'], panel: v['--panel'], panel2: v['--panel-2'], line: v['--line'], text: v['--text'],
       muted: v['--muted'], accent: v['--accent'], accent2: v['--accent-2'], ok: v['--ok'], warn: v['--warn'], bad: v['--bad']

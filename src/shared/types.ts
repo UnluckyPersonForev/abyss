@@ -96,7 +96,9 @@ export interface VpnState {
 }
 
 /** A theme the user made (Theme Studio or AI): same shape as the built-in ones. */
-export interface CustomTheme { id: string; name: string; tagline: string; light?: boolean; wallpaper: string; vars: Record<string, string> }
+export interface CustomTheme { id: string; name: string; tagline: string; light?: boolean; wallpaper: string; vars: Record<string, string>; bg?: ThemeBg }
+/** A theme's own new-tab background: a stored picture (file name), SVG artwork, or CSS gradients; dim 0–80 %. */
+export interface ThemeBg { kind: 'image' | 'svg' | 'css'; value: string; dim?: number }
 
 export interface Settings {
   theme: string

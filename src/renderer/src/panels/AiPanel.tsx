@@ -5,7 +5,7 @@ import { call, on } from '../api'
 import { sfx } from '../sounds'
 import { Icon } from '../components/Icon'
 import { readActiveTab } from '../readAloud'
-import { fromSpec, openThemeStudio, type ThemeSpec } from '../themes'
+import { fromSpec, openThemeStudio, resolveSpecBg, type ThemeSpec } from '../themes'
 
 type Doc = { title: string; url: string; text: string; kind?: 'page' | 'video transcript' | 'file'; how?: string; hasCaptions?: boolean }
 const errMsg = (e: any) => String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
@@ -593,7 +593,7 @@ function Rich({ text }: { text: string }) {
 
 // A theme the AI made in chat: swatches plus Apply / Edit. Same card, same id, so Apply twice doesn't duplicate it.
 function ThemeCard({ json }: { json: string }) {
-  const [done, setDone] = useState(false)
+  const [done, setDone] = useState<boolean | null>(false)
   let spec: ThemeSpec | null = null
   try { spec = JSON.parse(json) } catch { /* still streaming */ }
   if (!spec?.colors) return <div className="ai-theme"><span className="muted small">Designing a theme…</span></div>
@@ -608,11 +608,17 @@ function ThemeCard({ json }: { json: string }) {
         <b>{t.name}</b>
         <small style={{ color: v['--muted'] }}>{t.tagline}</small>
       </div>
+      {spec.background && <small style={{ color: v['--muted'] }}>+ its own new-tab background{spec.background.svg ? ' (drawn by the AI)' : spec.background.image_url ? ' (a picture)' : ''}</small>}
       <div className="ai-theme-sw">
         {['--bg', '--bg-2', '--panel', '--panel-2', '--line', '--text', '--muted', '--accent', '--accent-2'].map((k) => <i key={k} title={k.slice(2)} style={{ background: v[k] }} />)}
       </div>
       <div className="ai-theme-act">
-        <button className="btn primary" onClick={() => { call('themeSave', t, true); setDone(true) }}>{done ? 'Applied ✓' : 'Apply'}</button>
+        <button className="btn primary" disabled={done === null} onClick={async () => {
+          setDone(null) // downloading a background picture can take a moment
+          const full = fromSpec(await resolveSpecBg(spec!), t.id)
+          await call('themeSave', full, true)
+          setDone(true)
+        }}>{done ? 'Applied ✓' : done === null ? 'Applying…' : 'Apply'}</button>
         <button className="btn" onClick={() => openThemeStudio({ spec })}>Edit</button>
       </div>
     </div>

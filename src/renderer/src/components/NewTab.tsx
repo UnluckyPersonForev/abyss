@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { call, hostOf, type Settings, type Stats } from '../api'
 import { themeById, THEMES } from '../themes'
 import { sfx } from '../sounds'
-import Wallpaper from './Wallpaper'
+import { ThemeBackground } from './Wallpaper'
 import { Icon } from './Icon'
 
 // Shown until the user's own history fills the grid.
@@ -89,7 +89,7 @@ export default function NewTab({ settings, stats }: { settings: Settings; stats:
 
   return (
     <div className="newtab">
-      <Wallpaper key={theme.id} kind={theme.wallpaper} vars={theme.vars} />
+      <ThemeBackground key={theme.id} theme={theme} />
       <div className="nt-inner">
         <div className="nt-clock">
           {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}

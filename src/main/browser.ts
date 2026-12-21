@@ -14,6 +14,7 @@ import * as control from './control'
 import * as ai from './ai'
 import * as canvas from './canvas'
 import * as skills from './skills'
+import * as themeAssets from './themeAssets'
 import { runTool, type AgentHost } from './agent'
 import * as updater from './updater'
 import * as importer from './importer'
@@ -826,7 +827,17 @@ export class Browser {
         return 'Deleted.'
       }
       case 'themes': return j({ current: this.settings.theme, built_in: ['abyss', 'ion', 'cartridge', 'aurora', 'synthwave', 'pixel (8-Bit)', 'chamber (Test Chamber)', 'frost'], yours: (this.settings.customThemes ?? []).map((t) => ({ id: t.id, name: t.name })) })
-      case 'create_theme': { const t = parsed(); await ask(`Add and apply the theme "${String(t?.name ?? 'new theme').slice(0, 40)}"?`); this.send('ai-theme', t) } return 'Created and applied (the user can edit it in Settings > Theme).'
+      case 'create_theme': {
+        const t = parsed()
+        await ask(`Add and apply the theme "${String(t?.name ?? 'new theme').slice(0, 40)}"?`)
+        let note = ''
+        if (t?.background?.image_url) { // keep a copy, so the theme doesn't depend on that website
+          try { t.background = { ...t.background, file: await themeAssets.saveFromUrl(String(t.background.image_url), this.sessionFor(this.dockIdentity())), image_url: undefined } }
+          catch (e: any) { note = ` The background picture couldn't be downloaded (${e?.message ?? e}); use another address or an svg.`; delete t.background.image_url }
+        }
+        this.send('ai-theme', t)
+        return 'Created and applied (the user can edit it in Settings > Theme).' + note
+      } 'Created and applied (the user can edit it in Settings > Theme).'
       case 'delete_theme': {
         const t = (this.settings.customThemes ?? []).find((x) => x.name.toLowerCase() === String(a.name ?? '').toLowerCase() || x.id === a.name)
         if (!t) throw new Error('No theme of yours by that name. Built-in themes cannot be deleted.')
@@ -1590,6 +1601,10 @@ export class Browser {
     aiCapture: () => this.aiCapture(),
     aiSetModel: (m: string) => ai.setClaudeModel(String(m)),
     aiTheme: (description: string) => ai.makeTheme(String(description)),
+    aiBackground: (description: string) => ai.makeBackground(String(description)),
+    themeAsset: (name: string) => themeAssets.read(String(name)),
+    themeAssetSave: (dataUrl: string) => themeAssets.saveDataUrl(String(dataUrl)),
+    themeAssetFromUrl: (url: string) => themeAssets.saveFromUrl(String(url), this.sessionFor(this.dockIdentity())),
     skillsList: () => skills.list(),
     skillSave: (name: string, description: string, instructions: string) => skills.save(name, description, instructions),
     skillDelete: (name: string) => skills.remove(String(name)),
@@ -1597,7 +1612,10 @@ export class Browser {
     themeSave: (t: CustomTheme, apply = true) => {
       if (!t || typeof t.id !== 'string' || !t.id.startsWith('custom-') || typeof t.vars !== 'object') throw new Error('Not a theme.')
       const vars = Object.fromEntries(Object.entries(t.vars).filter(([k, v]) => /^--[\w-]+$/.test(k) && typeof v === 'string' && v.length < 300))
-      const clean: CustomTheme = { id: t.id.slice(0, 60), name: String(t.name).slice(0, 40), tagline: String(t.tagline ?? '').slice(0, 60), light: !!t.light, wallpaper: String(t.wallpaper), vars }
+      const bg = t.bg && ['image', 'svg', 'css'].includes(t.bg.kind) && typeof t.bg.value === 'string' && t.bg.value.length < 400_000
+        && (t.bg.kind !== 'image' || /^bg-[a-z0-9]+\.(jpg|png|webp|gif|avif)$/.test(t.bg.value))
+        ? { kind: t.bg.kind, value: t.bg.value, dim: Math.max(0, Math.min(80, Number(t.bg.dim) || 0)) } : undefined
+      const clean: CustomTheme = { id: t.id.slice(0, 60), name: String(t.name).slice(0, 40), tagline: String(t.tagline ?? '').slice(0, 60), light: !!t.light, wallpaper: String(t.wallpaper), vars, ...(bg ? { bg } : {}) }
       const list = [...(this.settings.customThemes ?? []).filter((x) => x.id !== clean.id), clean].slice(-50)
       this.api.setSettings({ customThemes: list, ...(apply ? { theme: clean.id } : {}) })
       return clean.id

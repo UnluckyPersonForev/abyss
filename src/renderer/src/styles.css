@@ -1030,3 +1030,14 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px co
 .profile-btn { padding: 0 3px; width: 30px; justify-content: center; }
 .ai-msg.note { border-style: dashed; }
 .ai-note-tag { display: block; margin-bottom: 2px; font-size: 10.5px; color: var(--muted); }
+
+.custom-bg { position: absolute; inset: 0; }
+.custom-bg .bg-dim { position: absolute; inset: 0; }
+.studio-bg { display: flex; gap: 12px; align-items: stretch; padding: 10px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); }
+.studio-bg-preview { position: relative; flex: none; width: 176px; aspect-ratio: 16 / 9; align-self: flex-start; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); }
+.studio-bg-tools { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+.studio-bg-row { display: flex; gap: 6px; }
+.studio-bg-row input { flex: 1; min-width: 0; height: 30px; padding: 0 9px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 12.5px; outline: none; }
+.studio-bg-row input:focus { border-color: var(--accent); }
+.studio-dim { display: flex; align-items: center; gap: 10px; }
+.studio-dim span { flex: none; width: 70px; color: var(--muted); }

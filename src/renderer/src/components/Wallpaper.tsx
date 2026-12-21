@@ -1,6 +1,8 @@
 // Animated new-tab backgrounds drawn on a canvas. Colours come from the theme tokens.
 // Stops when hidden, draws a single still frame when the OS asks for reduced motion.
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { call } from '../api'
+import type { Theme } from '../themes'
 
 type Kind = 'ripple' | 'aurora' | 'grid' | 'sun' | 'calm' | 'snow' | 'pixel' | 'chamber'
 
@@ -179,4 +181,26 @@ export default function Wallpaper({ kind, vars }: { kind: Kind; vars: Record<str
   }, [kind, vars])
 
   return <canvas ref={ref} className="wallpaper" />
+}
+
+// A theme's own background (picture, SVG artwork or gradients) with a dimming layer; the animated pattern otherwise.
+const assetCache = new Map<string, string>()
+export function ThemeBackground({ theme, className = 'wallpaper' }: { theme: Theme; className?: string }) {
+  const bg = theme.bg
+  const [img, setImg] = useState<string | null>(bg?.kind === 'image' ? assetCache.get(bg.value) ?? null : null)
+  useEffect(() => {
+    if (bg?.kind !== 'image') return
+    const hit = assetCache.get(bg.value)
+    if (hit) { setImg(hit); return }
+    setImg(null)
+    call<string | null>('themeAsset', bg.value).then((d) => { if (d) { assetCache.set(bg.value, d); setImg(d) } })
+  }, [bg?.kind, bg?.value])
+  if (!bg) return className === 'wallpaper' ? <Wallpaper key={theme.id} kind={theme.wallpaper} vars={theme.vars} /> : <div className={className} style={{ background: theme.vars['--grad'] }} />
+  const src = bg.kind === 'image' ? img : bg.kind === 'svg' ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(bg.value) : null
+  const style = bg.kind === 'css' ? { background: bg.value } : src ? { backgroundImage: `url("${src}")`, backgroundSize: 'cover', backgroundPosition: 'center' } : { background: theme.vars['--bg'] }
+  return (
+    <div className={className + ' custom-bg'} style={style}>
+      <div className="bg-dim" style={{ background: rgba(theme.vars['--bg'], (bg.dim ?? 25) / 100) }} />
+    </div>
+  )
 }
