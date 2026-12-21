@@ -9,6 +9,8 @@ import { join } from 'path'
 
 export interface ExtHost {
   win: BaseWindow
+  /** The app's own dialog (main/layer.ts); resolves to the button index. */
+  dialog(o: { message: string; detail?: string; buttons: string[]; defaultId?: number; cancelId?: number; icon?: string }): Promise<number>
   createTab(url: string, active: boolean, ses: Session): WebContents | null
   selectTab(wc: WebContents): void
   removeTab(wc: WebContents): void
@@ -65,10 +67,8 @@ export async function attach(s: Session): Promise<void> {
       const m = d.manifest as chrome.runtime.Manifest & { host_permissions?: string[] }
       const hosts = [...(m.host_permissions ?? []), ...((m.permissions ?? []) as string[]).filter((p) => /:\/\/|<all_urls>/.test(String(p)))]
       const all = hosts.some((h) => /<all_urls>|\*:\/\/\*\/\*/.test(h))
-      const r = await dialog.showMessageBox(h.win, {
-        type: 'question',
-        icon: d.icon,
-        title: 'Add extension',
+      const response = await h.dialog({
+        icon: typeof d.icon === 'string' ? d.icon : (d.icon as Electron.NativeImage | undefined)?.toDataURL?.(),
         message: `Add “${d.localizedName}” to Abyss?`,
         detail: (all ? 'It can read and change your data on all websites.\n' : hosts.length ? `It can read and change your data on ${hosts.length} site(s).\n` : '') +
           'Extensions are a beta feature in Abyss: most work, some may not.',
@@ -76,7 +76,7 @@ export async function attach(s: Session): Promise<void> {
         defaultId: 0,
         cancelId: 1
       })
-      return { action: r.response === 0 ? 'allow' : 'deny' }
+      return { action: response === 0 ? 'allow' : 'deny' }
     }
   }).catch((e) => console.error('[extensions]', e))
 }

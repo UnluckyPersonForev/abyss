@@ -226,6 +226,7 @@ export function applyTheme(t: Theme): void {
   r.dataset.theme = t.id
   r.dataset.light = t.light ? '1' : ''
   window.abyss.call('setTitleBar', t.vars['--bg'], t.vars['--muted'])
+  window.abyss.call('setLayerTheme', t.vars) // right-click menus, tooltips and dialogs use the same colours
 }
 
 // ---- custom themes: made in the Theme Studio or by the AI, saved in settings.customThemes ----

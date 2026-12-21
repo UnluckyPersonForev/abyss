@@ -16,6 +16,7 @@ import * as canvas from './canvas'
 import * as skills from './skills'
 import * as themeAssets from './themeAssets'
 import * as imageTools from './imageTools'
+import { Layer } from './layer'
 import { runTool, type AgentHost } from './agent'
 import * as updater from './updater'
 import * as importer from './importer'
@@ -82,6 +83,7 @@ const PRIVATE_NAMES: Record<string, string> = { incognito: 'Incognito', guest: '
 export class Browser {
   win: BaseWindow
   ui: WebContentsView
+  layer!: Layer // the app's own menus, tooltips and dialogs, drawn above the pages
   tabs: Tab[] = []
   spaces: Space[] = []
   accounts: Account[] = []
@@ -133,6 +135,7 @@ export class Browser {
     this.ui.setBackgroundColor('#060914')
     this.win.contentView.addChildView(this.ui)
     this.layoutUi()
+    this.layer = new Layer(this.win)
     this.win.on('resize', () => this.layoutUi())
     this.win.on('close', () => this.saveNow())
     this.ui.webContents.on('before-input-event', (e, input) => { if (this.shortcut(input, null)) e.preventDefault() })
@@ -144,6 +147,7 @@ export class Browser {
     })
     ext.init({
       win: this.win,
+      dialog: (o) => this.layer.dialog(o),
       createTab: (url, active, ses) => {
         const identity = [...this.sessions.entries()].find(([, s]) => s === ses)?.[0]
         const t = this.newTab(url, { background: !active, identity })
@@ -628,7 +632,7 @@ export class Browser {
   // ---------- context menu ----------
   contextMenu(tab: Tab, p: Electron.ContextMenuParams): void {
     const wc = tab.wc!
-    const items: Electron.MenuItemConstructorOptions[] = []
+    const items: (Electron.MenuItemConstructorOptions | Electron.MenuItem)[] = []
     if (p.linkURL) {
       items.push(
         { label: 'Open link in new tab', click: () => this.newTab(p.linkURL, { background: true, after: tab, identity: tab.identity }) },
@@ -677,20 +681,15 @@ export class Browser {
         { label: 'Save page as…', click: () => this.savePage(tab) },
         { label: 'Print…', click: () => wc.print() },
         { label: 'View page source', click: () => this.newTab('view-source:' + tab.url, { after: tab }) },
-        { label: 'Ask AI about this page   Ctrl+Shift+A', click: () => this.aiCapture() },
+        { label: 'Ask AI about this page', accelerator: 'Ctrl+Shift+A', click: () => this.aiCapture() },
         { type: 'separator' }
       )
     }
     items.push({ label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) })
-    const menu = Menu.buildFromTemplate(items)
     // extension menu items (Chrome extensions beta) go just above Inspect
     const extItems = isPrivate(tab.identity) ? [] : ext.contextItems(wc, p)
-    if (extItems.length) {
-      let at = menu.items.length - 1
-      for (const it of extItems) menu.insert(at++, it)
-      menu.insert(at, new MenuItem({ type: 'separator' }))
-    }
-    menu.popup()
+    if (extItems.length) items.splice(items.length - 1, 0, ...extItems, { type: 'separator' })
+    this.layer.menu(items, wc)
   }
 
   // Screenshot of the visible part of the active tab, downscaled for the AI (long side ≤ 1568 px).
@@ -1420,6 +1419,9 @@ export class Browser {
       this.send('settings', this.settings)
       return this.settings
     },
+    // the layer draws menus and tooltips in the current theme's colours
+    setLayerTheme: (vars: Record<string, string>) => { this.layer.vars = Object.fromEntries(Object.entries(vars ?? {}).filter(([k, v]) => /^--[\w-]+$/.test(k) && typeof v === 'string')) },
+    tip: (text: string | null, box?: { x: number; y: number; width: number; height: number }) => this.layer.tip(text, box),
     setTitleBar: (color: string, symbol: string) => {
       try { this.win.setTitleBarOverlay({ color, symbolColor: symbol, height: 40 }) } catch { /* unsupported */ }
       nativeTheme.themeSource = 'dark'
@@ -1537,12 +1539,12 @@ export class Browser {
     setDockBounds: (b: Rect) => this.dock.setBounds(b),
     dockMenu: (id: string) => {
       const running = this.dock.views.has(id)
-      Menu.buildFromTemplate([
+      this.layer.menu([
         { label: 'Reload', enabled: running, click: () => this.dock.reload(id) },
         { label: this.dock.wide ? 'Narrow panel' : 'Wide panel', click: () => this.dock.setWide(!this.dock.wide) },
         { type: 'separator' },
         { label: 'Quit (stop music and notifications)', enabled: running, click: () => this.dock.quit(id) }
-      ]).popup()
+      ])
     },
     // extensions (beta)
     extList: () => ext.list(),
@@ -1621,6 +1623,8 @@ export class Browser {
       for (const r of this.confirms.values()) r(false) // a pending permission question counts as "no"
       this.confirms.clear()
     },
+    // dev builds only: show a layer dialog (tests)
+    devDialog: (o: { message: string; detail?: string; buttons: string[] }) => { if (app.isPackaged) throw new Error('Not available.'); return this.layer.dialog(o) },
     // dev builds only: run one agent tool directly (tools/test_agent.py)
     aiAgentTool: (name: string, args: Record<string, unknown>) => {
       if (app.isPackaged) throw new Error('Not available.')
@@ -1689,7 +1693,7 @@ export class Browser {
       try { await ai.ask(q, (t) => this.send('ai-delta', t)) } finally { this.send('ai-busy', false) }
     },
     spacesMenu: () => {
-      Menu.buildFromTemplate([
+      this.layer.menu([
         ...this.spaces.map((s) => ({
           label: s.name,
           type: 'radio' as const,
@@ -1706,12 +1710,12 @@ export class Browser {
           }
         },
         { label: 'Options for this Space…', click: () => this.api.spaceMenu(this.activeSpace) }
-      ]).popup()
+      ])
     },
     tabMenu: (id: number) => {
       const t = this.tabs.find((x) => x.id === id)
       if (!t) return
-      Menu.buildFromTemplate([
+      this.layer.menu([
         { label: 'New tab below', click: () => this.newTab(NEWTAB, { after: t, spaceId: t.spaceId }) },
         { label: 'Duplicate', click: () => this.api.duplicate(id) },
         { label: t.pinned ? 'Unpin' : 'Pin', click: () => this.api.togglePin(id) },
@@ -1750,13 +1754,13 @@ export class Browser {
           label: 'Close other tabs',
           click: () => { for (const o of this.tabs.filter((x) => x.spaceId === t.spaceId && x !== t && !x.pinned)) this.close(o.id) }
         }
-      ]).popup()
+      ])
     },
     spaceMenu: (id: string) => {
       const sp = this.spaces.find((s) => s.id === id)
       if (!sp) return
       const colors: [string, string][] = [['Cyan', '#22d3ee'], ['Magenta', '#e879f9'], ['Violet', '#8b7cff'], ['Mint', '#3ddc97'], ['Amber', '#fbbf24'], ['Coral', '#fb7185'], ['Sky', '#60a5fa']]
-      Menu.buildFromTemplate([
+      this.layer.menu([
         { label: 'Rename…', click: () => this.send('command', 'rename-space:' + id) },
         { label: 'Colour', submenu: colors.map(([n, c]) => ({ label: n, type: 'radio', checked: sp.color === c, click: () => this.api.updateSpace(id, { color: c }) })) },
         {
@@ -1765,7 +1769,7 @@ export class Browser {
         },
         { type: 'separator' },
         { label: 'Delete Space', enabled: this.spaces.length > 1, click: () => this.api.removeSpace(id) }
-      ]).popup()
+      ])
     },
     // vpn
     vpnLink: (account: string) => vpn.linkMullvad(account),

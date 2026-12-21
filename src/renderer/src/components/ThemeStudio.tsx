@@ -6,6 +6,7 @@ import { sfx } from '../sounds'
 import { Icon } from './Icon'
 import { COLOR_FIELDS, FONTS, WALLPAPERS, applyTheme, fromSpec, isCustom, resolveSpecBg, themeById, toSpec, type ThemeSpec } from '../themes'
 import { ThemeBackground } from './Wallpaper'
+import ColorPicker from './ColorPicker'
 import Dropdown from './Dropdown'
 
 const errMsg = (e: any) => String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
@@ -89,10 +90,8 @@ export default function ThemeStudio({ start, current, onClose }: { start: { id?:
 
         <div className="studio-colors">
           {COLOR_FIELDS.map(([k, label]) => (
-            <label key={k} className="studio-color" title={label}>
-              <input type="color" value={spec.colors[k] ?? '#000000'} onChange={(e) => setColor(k, e.target.value)} />
-              <span>{label}</span>
-            </label>
+            <ColorPicker key={k} label={label} value={spec.colors[k] ?? '#000000'} onChange={(v) => setColor(k, v)}
+              swatches={Object.values(spec.colors).filter((c): c is string => !!c)} />
           ))}
         </div>
 
