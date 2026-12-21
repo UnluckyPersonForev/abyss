@@ -768,6 +768,21 @@ export class Browser {
         this.api.setSettings(ok)
         return 'Changed: ' + j(ok)
       }
+      case 'open': {
+        const url = this.resolveInput(String(a.query ?? ''))
+        if (url === NEWTAB) throw new Error('Give an address in query.')
+        const t = this.active
+        if (a.on === false && t && !isInternal(t.url)) { t.navigate(url); this.pushState(); return `Loaded ${url} in tab ${t.id}.` }
+        const n = this.newTab(url)
+        this.send('ai-open-panel', null) // keep the chat next to the page
+        return `Opened ${url} in tab ${n.id}.`
+      }
+      case 'google': {
+        if (!String(a.query ?? '').trim()) throw new Error('Give the words to search for in query.')
+        const n = this.newTab('https://www.google.com/search?q=' + encodeURIComponent(String(a.query)))
+        this.send('ai-open-panel', null)
+        return `Opened a Google search for "${a.query}" in tab ${n.id}.`
+      }
       case 'activate_tab': { const t = tab(); if (t.spaceId !== this.activeSpace) this.api.switchSpace(t.spaceId); this.activate(t.id); return 'Done.' }
       case 'close_tab': tab(); this.api.close(Number(a.tab_id)); return 'Closed (reopen_closed_tab brings it back).'
       case 'reopen_closed_tab': this.api.reopenClosed(); return 'Done.'

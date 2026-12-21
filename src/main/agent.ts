@@ -64,7 +64,7 @@ export const TOOLS: { name: string; description: string; input_schema: Record<st
 
 // Tools that work on the browser itself and on skills; available in every chat, not only in Agent mode.
 export const BROWSER_ACTIONS = [
-  'state', 'settings', 'set_settings', 'activate_tab', 'close_tab', 'reopen_closed_tab', 'pin_tab', 'mute_tab', 'sleep_tab', 'duplicate_tab', 'move_tab_to_space', 'split_with', 'unsplit', 'zoom',
+  'state', 'settings', 'set_settings', 'open', 'google', 'activate_tab', 'close_tab', 'reopen_closed_tab', 'pin_tab', 'mute_tab', 'sleep_tab', 'duplicate_tab', 'move_tab_to_space', 'split_with', 'unsplit', 'zoom',
   'create_space', 'update_space', 'switch_space', 'delete_space', 'create_profile', 'update_profile', 'set_default_profile', 'delete_profile',
   'themes', 'create_theme', 'delete_theme', 'bookmarks', 'bookmark_active_tab', 'history', 'search_visited_pages', 'clear_history', 'clear_downloads', 'clear_page_text',
   'vpn_status', 'vpn_servers', 'vpn_connect', 'vpn_disconnect', 'check_updates', 'extensions', 'open_game_hub'
@@ -74,6 +74,7 @@ export const POWER_TOOLS: typeof TOOLS = [
     name: 'browser',
     description: `Use and change the Abyss browser itself. Actions:
 state (tabs in every Space, Spaces, profiles, which profile new tabs use) · settings (current settings) · set_settings json={"theme"|"sounds"|"tabLayout":"top|side"|"searchEngine":"duckduckgo|google|brave|bing"|"adblock"|"archiveAfterHours"|"rememberPageText"|"offerPasswords"|"appRail"|"aiSelectMenu"|"limits":{"ramOn","ramMB","cpuOn","cpuPct","netOn","netKBs","sleepAfterMin","gameMode"}}
+open query=<address or words> (opens it in a new tab; on=false loads it in the tab in front instead) · google query=<words> (Google search in a new tab)
 activate_tab|close_tab|pin_tab|mute_tab|sleep_tab|duplicate_tab tab_id · reopen_closed_tab · move_tab_to_space tab_id space_id · split_with tab_id (side by side with the active tab) · unsplit · zoom on=true (in) / false (out)
 create_space name color · update_space space_id name color profile_id · switch_space space_id · delete_space space_id
 create_profile name color · update_profile profile_id name color on (VPN for that profile) · set_default_profile profile_id (new tabs in the current Space open as it) · delete_profile profile_id
@@ -116,7 +117,10 @@ export function describe(name: string, a: Record<string, any>): string {
     case 'open_tab': return `Opening ${q(a.url)} in a new tab`
     case 'screenshot': return `Looking at tab ${a.tab_id}`
     case 'canvas': return `Checking Canvas ${q(String(a.path ?? '').split('?')[0])}`
-    case 'browser': return `Browser: ${String(a.action ?? '').replace(/_/g, ' ')}${a.name ? ' ' + q(a.name) : a.query ? ' ' + q(a.query) : ''}`
+    case 'browser':
+      if (a.action === 'open') return `Opening ${q(a.query)}`
+      if (a.action === 'google') return `Searching Google for ${q(a.query)}`
+      return `Browser: ${String(a.action ?? '').replace(/_/g, ' ')}${a.name ? ' ' + q(a.name) : a.query ? ' ' + q(a.query) : ''}`
     case 'skill_save': return `Saving skill ${q(a.name)}`
     case 'skill_read': return `Using skill ${q(a.name)}`
     case 'skill_delete': return `Deleting skill ${q(a.name)}`

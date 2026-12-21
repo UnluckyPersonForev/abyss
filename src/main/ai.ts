@@ -409,7 +409,7 @@ const geminiTools = (list: typeof TOOLS) => [{
 const GEMINI_TOOLS = geminiTools([...TOOLS, ...POWER_TOOLS])
 const POWER_SYSTEM = `
 
-You can also run the browser itself with the browser tool: settings, tabs, Spaces, profiles, themes, VPN, history, bookmarks. When the user asks for a change, make it and say in a few words what you changed.
+You can also run the browser itself with the browser tool: open web addresses and Google searches, settings, tabs, Spaces, profiles, themes, VPN, history, bookmarks. When the user asks for a change, make it and say in a few words what you changed.
 Skills are instructions you saved earlier for a kind of task. When a task matches one below, load it with skill_read first and follow it. When the user shows you how they want something done and will want it again, or asks you to remember a way of doing it, save it with skill_save and say so.
 Saved skills:
 `
